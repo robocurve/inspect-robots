@@ -1,0 +1,16 @@
+def test_smoke_rollout(tmp_path: Path) -> None:
+    """Run the policy end-to-end on the built-in CubePick mock world."""
+    from inspect_robots import eval
+    from inspect_robots.scene import Scene
+    from inspect_robots.task import Task
+
+    task = Task(
+        name="smoke",
+        scenes=[Scene(id="s0", instruction="reach the cube")],
+        scorer="success_at_end",
+        max_steps=20,
+    )
+    (log,) = eval(task, policy="$component_name", embodiment="cubepick", log_dir=str(tmp_path))
+    assert log.status == "success"
+    # A do-nothing policy never reaches the cube; the run must still complete.
+    assert log.results.metrics["success_at_end"] == 0.0

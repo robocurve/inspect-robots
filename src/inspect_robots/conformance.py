@@ -27,12 +27,20 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from inspect_robots.embodiment import Embodiment, EmbodimentInfo
 from inspect_robots.guard import GuardContribution
-from inspect_robots.spaces import ABSOLUTE_CONTROL_MODES, Box, reference_state_fields
+from inspect_robots.policy import Policy, PolicyConfig, PolicyInfo
+from inspect_robots.registry import registered
+from inspect_robots.spaces import (
+    ABSOLUTE_CONTROL_MODES,
+    Box,
+    ObservationSpace,
+    reference_state_fields,
+)
 
 # A slot value with a URL scheme (http://, rtsp://, ...) names a stream, not a device node.
 _STREAM_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
@@ -570,3 +578,126 @@ def check_evaluation_interface(embodiment: Embodiment) -> ConformanceReport:
             )
         )
     return ConformanceReport(embodiment=embodiment.info.name, issues=tuple(issues))
+
+
+_PLUGIN_KINDS: dict[str, type] = {"policy": Policy, "embodiment": Embodiment}
+_PLUGIN_HOOKS: dict[str, tuple[str, ...]] = {
+    "policy": ("reset", "act"),
+    "embodiment": ("reset", "step", "close"),
+}
+
+
+def check_plugin(kind: str, name: str, /, **kwargs: Any) -> ConformanceReport:
+    """Check a registered plugin component's registration, metadata, and interface.
+
+    ``kind`` is ``"policy"`` or ``"embodiment"``; ``name`` is the registry name
+    (the entry-point name an installed package publishes). ``kwargs`` are
+    forwarded to the factory, so a component that needs constructor arguments
+    can be checked with them. Unlike ``check_embodiment``, this **executes
+    plugin code**: it constructs the component and, for embodiments, closes it
+    again after the checks. Errors: the name is not registered, the factory
+    raises, the result does not satisfy the kind's Protocol (missing or
+    non-callable hooks), or ``info``/``config``/spaces have the wrong types.
+    An embodiment's declaration and evaluation-interface findings are included
+    verbatim. A warning notes ``info.name`` differing from the registered name.
+    """
+    if kind not in _PLUGIN_KINDS:
+        raise ValueError(f"unsupported plugin kind {kind!r}; valid: {sorted(_PLUGIN_KINDS)}")
+    label = f"{kind} {name!r}"
+    factories = registered(kind)
+    if name not in factories:
+        issue = ConformanceIssue(
+            "error",
+            "registration",
+            f"no {kind} named {name!r} is registered; available: {sorted(factories)}",
+        )
+        return ConformanceReport(embodiment=label, issues=(issue,))
+    try:
+        component = factories[name](**kwargs)
+    except Exception as exc:
+        issue = ConformanceIssue("error", "construction", f"{kind} factory {name!r} raised {exc!r}")
+        return ConformanceReport(embodiment=label, issues=(issue,))
+
+    hooks = _PLUGIN_HOOKS[kind]
+    satisfies = isinstance(component, _PLUGIN_KINDS[kind]) and all(
+        callable(getattr(component, hook, None)) for hook in hooks
+    )
+    if not satisfies:
+        issue = ConformanceIssue(
+            "error",
+            "interface",
+            f"factory returned {type(component).__name__}, which does not satisfy the "
+            f"{kind} interface (needs callable {', '.join(hooks)})",
+        )
+        return ConformanceReport(embodiment=label, issues=(issue,))
+
+    issues: list[ConformanceIssue] = []
+    info: Any = component.info
+    info_type = PolicyInfo if kind == "policy" else EmbodimentInfo
+    if not isinstance(info, info_type):
+        issues.append(
+            ConformanceIssue(
+                "error",
+                "metadata",
+                f"{kind}.info is {type(info).__name__}, expected {info_type.__name__}",
+            )
+        )
+    elif info.name != name:
+        issues.append(
+            ConformanceIssue(
+                "warning",
+                "metadata",
+                f"info.name {info.name!r} differs from the registered name {name!r}; "
+                f"logs and reports will show {info.name!r}",
+            )
+        )
+    if kind == "policy":
+        config: Any = component.config
+        if not isinstance(config, PolicyConfig):
+            issues.append(
+                ConformanceIssue(
+                    "error",
+                    "metadata",
+                    f"policy.config is {type(config).__name__}, expected PolicyConfig",
+                )
+            )
+        if isinstance(info, PolicyInfo):
+            action_space: Any = info.action_space
+            if not isinstance(action_space, Box):
+                issues.append(
+                    ConformanceIssue(
+                        "error",
+                        "metadata",
+                        f"policy info.action_space is {type(action_space).__name__}, expected Box",
+                    )
+                )
+            observation_space: Any = info.observation_space
+            if not isinstance(observation_space, ObservationSpace):
+                issues.append(
+                    ConformanceIssue(
+                        "error",
+                        "metadata",
+                        f"policy info.observation_space is "
+                        f"{type(observation_space).__name__}, expected ObservationSpace",
+                    )
+                )
+    else:
+        if isinstance(info, EmbodimentInfo):
+            issues.extend(check_embodiment(info).issues)
+            issues.extend(check_evaluation_interface(component).issues)
+        try:
+            component.close()
+        except Exception as exc:
+            issues.append(ConformanceIssue("error", "close", f"close() raised {exc!r}"))
+    return ConformanceReport(embodiment=label, issues=tuple(issues))
+
+
+def assert_plugin_conformant(kind: str, name: str, /, **kwargs: Any) -> None:
+    """Pytest-friendly wrapper: raise ``AssertionError`` with the full summary.
+
+    The one-line conformance test a plugin package ships for its own entry
+    point: ``assert_plugin_conformant("policy", "my-vla")``.
+    """
+    report = check_plugin(kind, name, **kwargs)
+    if not report.ok:
+        raise AssertionError(report.summary())

@@ -1,0 +1,15 @@
+def test_smoke_rollout(tmp_path: Path) -> None:
+    """Run the built-in scripted oracle end-to-end on this embodiment."""
+    from inspect_robots import eval
+    from inspect_robots.scene import Scene
+    from inspect_robots.task import Task
+
+    task = Task(
+        name="smoke",
+        scenes=[Scene(id="s0", instruction="reach the cube")],
+        scorer="success_at_end",
+        max_steps=80,
+    )
+    (log,) = eval(task, policy="scripted", embodiment="$component_name", log_dir=str(tmp_path))
+    assert log.status == "success"
+    assert log.results.metrics["success_at_end"] == 1.0

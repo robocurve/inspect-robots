@@ -1,0 +1,18 @@
+"""$dist_name — a $kind plugin for Inspect Robots."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from $module_name.$kind import $class_name
+
+__all__ = ["$class_name", "$factory_name"]
+
+
+def $factory_name(**kwargs: Any) -> $class_name:
+    """Factory the Inspect Robots registry calls (entry point ``$component_name``).
+
+    Accepts the same keyword arguments as :class:`$class_name`; the CLI
+    forwards ``$args_flag key=value`` pairs here.
+    """
+    return $class_name(**kwargs)

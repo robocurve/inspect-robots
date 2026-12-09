@@ -25,6 +25,9 @@ Subcommands:
 - ``inspect-robots video LOG.json`` — render a ``--store-frames`` run's stored
   camera frames to one MP4 per (trial, camera) stream via the ffmpeg binary.
 - ``inspect-robots setup`` — interactively configure defaults and camera devices.
+- ``inspect-robots plugin init NAME --kind policy|embodiment [--dir PATH]`` —
+  scaffold a pip-installable plugin package with entry-point registration,
+  conformance tests, and a README.
 - ``inspect-robots edit LOG.json --trial SCENE-eEPOCH --judgement V --author NAME``
   — append an annotation (a judgement or note, with provenance) beside a saved
   log, which itself is never rewritten.
@@ -79,6 +82,7 @@ from inspect_robots._html import (
 )
 from inspect_robots._html_index import IndexEntry, render_index
 from inspect_robots._pointers import derive_blob_dir, read_jsonl_prefix, resolve_log_pointer
+from inspect_robots._scaffold import SCAFFOLD_KINDS
 from inspect_robots.conformance import device_slots
 from inspect_robots.console import USAGE, USAGE_END_ONLY
 from inspect_robots.defaults import (
@@ -170,6 +174,7 @@ _SUBCOMMANDS = (
     "view",
     "video",
     "config",
+    "plugin",
     "setup",
     "doctor",
     "edit",
@@ -698,6 +703,26 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config_arg(p_set)
     p_show = config_sub.add_parser("show", help="print resolved defaults and their sources")
     _add_config_arg(p_show)
+
+    p_plugin = sub.add_parser("plugin", help="scaffold a new plugin package")
+    plugin_sub = p_plugin.add_subparsers(dest="plugin_command", required=True)
+    p_init = plugin_sub.add_parser("init", help="generate a pip-installable plugin skeleton")
+    p_init.add_argument(
+        "name",
+        help="registry component name: lowercase letters, digits, hyphens (e.g. my-arm)",
+    )
+    p_init.add_argument(
+        "--kind",
+        choices=SCAFFOLD_KINDS,
+        default="policy",
+        help="component kind the plugin registers (default: policy)",
+    )
+    p_init.add_argument(
+        "--dir",
+        default=None,
+        metavar="PATH",
+        help="package directory to create (default: ./inspect-robots-<name>)",
+    )
     return parser
 
 
@@ -3100,6 +3125,31 @@ def _cmd_setup() -> int:
     )
 
 
+def _cmd_plugin(args: argparse.Namespace) -> int:
+    """Scaffold a plugin package and print the install/test next steps."""
+    from inspect_robots._scaffold import init_plugin
+
+    directory = (
+        Path(args.dir).expanduser()
+        if args.dir is not None
+        else Path.cwd() / f"inspect-robots-{args.name}"
+    )
+    try:
+        root = init_plugin(args.name, args.kind, directory)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"created {root}")
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            print(f"  {path.relative_to(root)}")
+    print("next steps:")
+    print(f"  cd {root}")
+    print('  uv pip install -e ".[dev]"   # or: pip install -e ".[dev]"')
+    print("  pytest                       # conformance + smoke tests")
+    print("  inspect-robots list          # shows the new component")
+    return 0
+
+
 def _cmd_config(args: argparse.Namespace) -> int:
     if args.config_command == "set":
         path = _set_default(os.environ, args.key, args.value)
@@ -3329,6 +3379,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_video(args)
     if args.command == "config":
         return _cmd_config(args)
+    if args.command == "plugin":
+        return _cmd_plugin(args)
     if args.command == "setup":
         return _cmd_setup()
     if args.command == "doctor":

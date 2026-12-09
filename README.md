@@ -445,6 +445,23 @@ inspect-robots "pick up the cube" --policy agent \
     -P model=anthropic/claude-fable-5 -P effort=low --embodiment cubepick
 ```
 
+### Writing your own plugin
+
+Backends ship as separate packages, and the CLI scaffolds one for you:
+
+```bash
+inspect-robots plugin init my-arm --kind embodiment   # or --kind policy
+cd inspect-robots-my-arm
+uv pip install -e ".[dev]"
+pytest   # registration, conformance, and a smoke rollout on the mock world
+```
+
+The skeleton registers `my-arm` through the `inspect_robots.embodiments`
+entry point, so it appears in `inspect-robots list` right after installation.
+Replace the template adapter with your simulator or robot driver. See
+[CONTRIBUTING](CONTRIBUTING.md) and the
+[plugin guide](docs/guide/plugins.md) for the full workflow.
+
 ### Real robots via ROS
 
 The ROS embodiment connects to any ROS 1 or ROS 2 arm that exposes standard

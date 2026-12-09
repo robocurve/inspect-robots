@@ -100,6 +100,24 @@ docstrings accurate.
 
 ## Adding a plugin (out-of-tree)
 
+Scaffold a package with the CLI instead of copying files by hand:
+
+```bash
+inspect-robots plugin init my-arm --kind embodiment   # or --kind policy
+cd inspect-robots-my-arm
+uv pip install -e ".[dev]"    # or: pip install -e ".[dev]"
+pytest                        # registration, conformance, and a smoke rollout
+```
+
+The skeleton is pip-installable: a `pyproject.toml` that registers `my-arm`
+through the right entry-point group, a minimal NumPy-only template adapter,
+and tests that check the registration, run
+[`assert_plugin_conformant`](src/inspect_robots/conformance.py), and roll out
+against the dependency-free mock world. Replace the template adapter in
+`src/inspect_robots_my_arm/embodiment.py` with your simulator or robot driver
+and keep the tests green. The [plugin guide](docs/guide/plugins.md) has a
+worked example.
+
 Register your component(s) by publishing entry points in your package's
 `pyproject.toml`:
 
@@ -113,7 +131,9 @@ openvla = "inspect_robots_openvla:OpenVLAPolicy"
 
 Groups: `inspect_robots.tasks`, `inspect_robots.policies`, `inspect_robots.embodiments`,
 `inspect_robots.scorers`, `inspect_robots.sinks`. They will then appear in `inspect-robots list`
-and resolve by name in `eval()` / the CLI.
+and resolve by name in `eval()` / the CLI. Names must be unique: registering a
+different factory under an existing name raises `ValueError`, and an entry
+point whose name is already registered warns and stays shadowed.
 
 ## Submitting changes
 

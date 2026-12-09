@@ -1,0 +1,25 @@
+"""Registration, conformance, and smoke tests for $dist_name.
+
+Install the package first (``pip install -e ".[dev]"``) so its entry point is
+discoverable, then run ``pytest``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from inspect_robots.conformance import assert_plugin_conformant
+from inspect_robots.registry import registered
+
+
+def test_entry_point_registered() -> None:
+    assert "$component_name" in registered("$kind"), (
+        "entry point not discovered; install this package first: pip install -e ."
+    )
+
+
+def test_conformant() -> None:
+    assert_plugin_conformant("$kind", "$component_name")
+
+
+$smoke_test
