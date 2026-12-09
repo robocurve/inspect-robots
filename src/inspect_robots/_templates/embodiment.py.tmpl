@@ -1,0 +1,88 @@
+"""A minimal 2D reach world: a point effector must reach a seeded cube.
+
+Replace ``reset``/``step`` with your simulator or robot driver. The spaces,
+semantics, and capabilities below are what the framework and its conformance
+kit read; keep them honest for your hardware. The state keys and 2D delta
+action space match the built-in ``scripted`` oracle, so the smoke test can run
+a full evaluation with no model dependencies.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from inspect_robots.embodiment import (
+    AUTO_RESET,
+    PRIVILEGED_SUCCESS,
+    RESETTABLE,
+    SEEDABLE,
+    EmbodimentInfo,
+)
+from inspect_robots.scene import Scene
+from inspect_robots.spaces import ActionSemantics, Box, ObservationSpace, StateField, StateSpec
+from inspect_robots.types import Action, Observation, StepResult
+
+
+class $class_name:
+    """A point effector in the unit square reaching a seeded cube."""
+
+    def __init__(self, *, max_step: float = 0.1, goal_radius: float = 0.05) -> None:
+        self.max_step = max_step
+        self.goal_radius = goal_radius
+        self._eef = np.array([0.1, 0.1], dtype=np.float64)
+        self._cube = np.array([0.8, 0.8], dtype=np.float64)
+        self.info = EmbodimentInfo(
+            name="$component_name",
+            action_space=Box(
+                shape=(2,),
+                low=np.array([-max_step, -max_step]),
+                high=np.array([max_step, max_step]),
+                semantics=ActionSemantics(
+                    control_mode="eef_delta_pos", frame="world", dim_labels=("dx", "dy")
+                ),
+            ),
+            observation_space=ObservationSpace(
+                state=StateSpec(
+                    fields=(
+                        StateField(key="eef_pos", shape=(2,), unit="m"),
+                        StateField(key="cube_pos", shape=(2,), unit="m"),
+                    )
+                )
+            ),
+            control_hz=10.0,
+            is_simulated=True,
+            capabilities=frozenset({SEEDABLE, RESETTABLE, AUTO_RESET, PRIVILEGED_SUCCESS}),
+        )
+
+    def reset(self, scene: Scene, *, seed: int | None = None) -> Observation:
+        """Place a seeded cube and restore the effector start."""
+        rng = np.random.RandomState(seed if seed is not None else 0)
+        self._cube = rng.uniform(0.6, 0.9, size=2)
+        self._eef = np.array([0.1, 0.1], dtype=np.float64)
+        return self._observe(scene.instruction)
+
+    def step(self, action: Action) -> StepResult:
+        """Apply one bounded delta; terminate when the effector reaches the cube."""
+        delta = np.clip(np.asarray(action.data, dtype=np.float64), -self.max_step, self.max_step)
+        self._eef = np.clip(self._eef + delta, 0.0, 1.0)
+        dist = float(np.linalg.norm(self._eef - self._cube))
+        success = dist <= self.goal_radius
+        return StepResult(
+            observation=self._observe(None),
+            reward=-dist,
+            terminated=success,
+            termination_reason="success" if success else None,
+            info={"success": success, "distance": dist},
+        )
+
+    def close(self) -> None:
+        """Release hardware or simulator resources here."""
+
+    def _observe(self, instruction: str | None) -> Observation:
+        return Observation(
+            state={
+                "eef_pos": self._eef.astype(np.float64),
+                "cube_pos": self._cube.astype(np.float64),
+            },
+            instruction=instruction,
+        )

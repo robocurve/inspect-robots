@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "$dist_name"
+version = "0.1.0"
+description = "$kind_title plugin for Inspect Robots."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "inspect-robots>=$core_floor",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+# Entry-point discovery: installing this package makes `$component_name` appear
+# in `inspect-robots list $kind_plural` without being imported first. The
+# registry calls the factory with the CLI's $args_flag key=value arguments.
+[project.entry-points."$group"]
+$component_name = "$module_name:$factory_name"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/$module_name"]

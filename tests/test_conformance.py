@@ -14,8 +14,10 @@ from inspect_robots.conformance import (
     NumberSlot,
     OptionSlot,
     assert_embodiment_conformant,
+    assert_plugin_conformant,
     check_device_slots,
     check_embodiment,
+    check_plugin,
     device_slots,
     missing_runtime_requirements,
     number_slots,
@@ -693,3 +695,204 @@ def test_device_slots_skip_stream_urls_but_check_paths(tmp_path: Path) -> None:
     }
     issues = check_device_slots(_Factory, configured, sysfs_net=tmp_path)
     assert [i.message.split(" (")[0] for i in issues] == ["right camera"]
+
+
+# --------------------------------------------------------------------------- #
+# check_plugin / assert_plugin_conformant
+# --------------------------------------------------------------------------- #
+def test_check_plugin_builtin_policy_and_embodiment_are_conformant() -> None:
+    assert check_plugin("policy", "scripted").ok
+    assert check_plugin("embodiment", "cubepick").ok
+    assert_plugin_conformant("policy", "scripted")
+    assert_plugin_conformant("embodiment", "cubepick")
+
+
+def test_check_plugin_unsupported_kind_raises() -> None:
+    with pytest.raises(ValueError, match="unsupported plugin kind 'scorer'"):
+        check_plugin("scorer", "success_at_end")
+
+
+def test_check_plugin_unregistered_name_lists_alternatives() -> None:
+    report = check_plugin("policy", "no-such-plugin")
+    assert not report.ok
+    (issue,) = report.issues
+    assert issue.code == "registration"
+    assert "no-such-plugin" in issue.message
+    assert "scripted" in issue.message
+
+
+def test_check_plugin_forwards_kwargs_and_reports_construction_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inspect_robots import registry as reg
+
+    seen: dict[str, object] = {}
+
+    def factory(**kwargs: object) -> object:
+        seen.update(kwargs)
+        from inspect_robots.mock import ScriptedPolicy
+
+        return ScriptedPolicy(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], "kwarg-probe", factory)
+    assert check_plugin("policy", "kwarg-probe", chunk_size=2).ok
+    assert seen == {"chunk_size": 2}
+
+    def broken(**kwargs: object) -> object:
+        raise RuntimeError("no hardware")
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], "broken-probe", broken)
+    report = check_plugin("policy", "broken-probe")
+    assert not report.ok
+    (issue,) = report.issues
+    assert issue.code == "construction"
+    assert "RuntimeError('no hardware')" in issue.message
+
+
+def test_check_plugin_rejects_non_protocol_and_non_callable_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inspect_robots import registry as reg
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], "not-a-policy", lambda: object())
+    report = check_plugin("policy", "not-a-policy")
+    assert not report.ok
+    assert report.issues[0].code == "interface"
+
+    class _NonCallable:
+        info = object()
+        reset = None
+        act = None
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], "non-callable", _NonCallable)
+    report = check_plugin("policy", "non-callable")
+    assert not report.ok
+    assert report.issues[0].code == "interface"
+
+
+def test_check_plugin_policy_metadata_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from inspect_robots import registry as reg
+    from inspect_robots.policy import PolicyConfig, PolicyInfo
+    from inspect_robots.spaces import Box
+
+    class _Policy:
+        def __init__(self, info: object, config: object) -> None:
+            self.info = info
+            self.config = config
+
+        def reset(self, scene: object) -> None:
+            pass
+
+        def act(self, observation: object) -> object:
+            return object()
+
+    good_info = PolicyInfo(name="other-name", action_space=Box(shape=(1,)))
+    monkeypatch.setitem(
+        reg._FACTORIES["policy"], "meta-probe", lambda: _Policy(good_info, PolicyConfig())
+    )
+    report = check_plugin("policy", "meta-probe")
+    assert report.ok
+    assert report.issues[0].severity == "warning"  # info.name != registered name
+    assert "meta-probe" in report.issues[0].message
+
+    monkeypatch.setitem(
+        reg._FACTORIES["policy"], "meta-probe", lambda: _Policy({"name": "x"}, PolicyConfig())
+    )
+    report = check_plugin("policy", "meta-probe")
+    assert not report.ok
+    assert [i.code for i in report.issues] == ["metadata"]
+    assert "expected PolicyInfo" in report.issues[0].message
+
+    monkeypatch.setitem(
+        reg._FACTORIES["policy"], "meta-probe", lambda: _Policy(good_info, {"horizon": 1})
+    )
+    report = check_plugin("policy", "meta-probe")
+    assert not report.ok
+    assert any("expected PolicyConfig" in i.message for i in report.issues)
+
+    bad_spaces = PolicyInfo(
+        name="meta-probe",
+        action_space="not-a-box",  # type: ignore[arg-type]
+        observation_space="not-a-space",  # type: ignore[arg-type]
+    )
+    monkeypatch.setitem(
+        reg._FACTORIES["policy"], "meta-probe", lambda: _Policy(bad_spaces, PolicyConfig())
+    )
+    report = check_plugin("policy", "meta-probe")
+    assert not report.ok
+    assert len(report.issues) == 2
+    assert "expected Box" in report.issues[0].message
+    assert "expected ObservationSpace" in report.issues[1].message
+
+
+def test_check_plugin_embodiment_metadata_and_declarations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inspect_robots import registry as reg
+
+    closed: list[str] = []
+
+    class _Embodiment:
+        def __init__(self, info: object) -> None:
+            self.info = info
+
+        def reset(self, scene: object, *, seed: int | None = None) -> object:
+            return object()
+
+        def step(self, action: object) -> object:
+            return object()
+
+        def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setitem(
+        reg._FACTORIES["embodiment"], "emb-probe", lambda: _Embodiment({"name": "x"})
+    )
+    report = check_plugin("embodiment", "emb-probe")
+    assert not report.ok
+    assert report.issues[0].code == "metadata"
+    assert "expected EmbodimentInfo" in report.issues[0].message
+    assert closed == ["closed"]  # close runs even when metadata is malformed
+
+    # A declaratively broken embodiment surfaces the check_embodiment findings.
+    bad = CubePickEmbodiment()
+    object.__setattr__(
+        bad.info,
+        "action_space",
+        Box(shape=(2,)),  # no semantics, no bounds
+    )
+    monkeypatch.setitem(reg._FACTORIES["embodiment"], "emb-probe", lambda: bad)
+    report = check_plugin("embodiment", "emb-probe")
+    assert not report.ok
+    codes = {i.code for i in report.issues}
+    assert {"semantics", "bounds"} <= codes
+
+    # Evaluation-interface findings are included too.
+    bad2 = CubePickEmbodiment()
+    bad2.health = "not callable"  # type: ignore[attr-defined]
+    monkeypatch.setitem(reg._FACTORIES["embodiment"], "emb-probe", lambda: bad2)
+    report = check_plugin("embodiment", "emb-probe")
+    assert not report.ok
+    assert any(i.code == "evaluation_interface" for i in report.issues)
+
+
+def test_check_plugin_embodiment_close_failure_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inspect_robots import registry as reg
+
+    class _BadClose(CubePickEmbodiment):
+        def close(self) -> None:
+            raise RuntimeError("transport stuck")
+
+    monkeypatch.setitem(reg._FACTORIES["embodiment"], "bad-close", _BadClose)
+    report = check_plugin("embodiment", "bad-close")
+    assert not report.ok
+    close_issues = [i for i in report.issues if i.code == "close"]
+    assert len(close_issues) == 1
+    assert "transport stuck" in close_issues[0].message
+
+
+def test_assert_plugin_conformant_raises_with_summary() -> None:
+    with pytest.raises(AssertionError, match="registration"):
+        assert_plugin_conformant("policy", "no-such-plugin")

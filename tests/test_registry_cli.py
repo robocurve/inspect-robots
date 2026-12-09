@@ -101,6 +101,125 @@ def test_entrypoint_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "plugin_policy" in registered("policy")
 
 
+def test_register_conflicting_duplicate_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "duplicate-register-probe"
+
+    def first() -> object:
+        return object()
+
+    def second() -> object:
+        return object()
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], name, first)
+    with pytest.raises(ValueError, match="already registered as policy"):
+        reg.register("policy", name)(second)
+    assert reg._FACTORIES["policy"][name] is first
+
+
+def test_register_same_factory_twice_is_idempotent() -> None:
+    name = "idempotent-register-probe"
+
+    def factory() -> object:
+        return object()
+
+    try:
+        reg.register("policy", name)(factory)
+        reg.register("policy", name)(factory)
+        assert reg._FACTORIES["policy"][name] is factory
+    finally:
+        reg._FACTORIES["policy"].pop(name, None)
+
+
+def test_entrypoint_shadowed_by_existing_registration_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "shadowed-ep-probe"
+
+    def incumbent() -> object:
+        return object()
+
+    class _FakeEP:
+        name = "shadowed-ep-probe"
+
+        def load(self) -> object:
+            return ScriptedPolicy
+
+    def fake_entry_points(*, group: str) -> list[object]:
+        return [_FakeEP()] if group == "inspect_robots.policies" else []
+
+    monkeypatch.setitem(reg._FACTORIES["policy"], name, incumbent)
+    monkeypatch.setattr(reg, "entry_points", fake_entry_points)
+    monkeypatch.setattr(reg, "_loaded_entrypoints", False)
+    with pytest.warns(RuntimeWarning, match="shadowed by an already-registered policy"):
+        registered("policy")
+    assert reg._FACTORIES["policy"][name] is incumbent
+
+
+def test_entrypoint_decorator_registration_during_load_is_not_shadowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "self-registering-ep-probe"
+
+    def factory() -> object:
+        return object()
+
+    class _FakeEP:
+        name = "self-registering-ep-probe"
+
+        def load(self) -> object:
+            # A plugin module that registers via decorator at import time: the
+            # registration happens during load(), so it is not a shadowing bug.
+            reg.register("policy", name)(factory)
+            return factory
+
+    def fake_entry_points(*, group: str) -> list[object]:
+        return [_FakeEP()] if group == "inspect_robots.policies" else []
+
+    monkeypatch.setattr(reg, "entry_points", fake_entry_points)
+    monkeypatch.setattr(reg, "_loaded_entrypoints", False)
+    try:
+        import warnings as _warnings
+
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("error", RuntimeWarning)
+            assert name in registered("policy")
+        assert reg._FACTORIES["policy"][name] is factory
+    finally:
+        reg._FACTORIES["policy"].pop(name, None)
+
+
+def test_duplicate_entrypoint_names_warn_and_first_wins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "duplicate-ep-probe"
+
+    def first() -> object:
+        return object()
+
+    def second() -> object:
+        return object()
+
+    class _EP:
+        def __init__(self, factory: object) -> None:
+            self.name = name
+            self._factory = factory
+
+        def load(self) -> object:
+            return self._factory
+
+    def fake_entry_points(*, group: str) -> list[object]:
+        return [_EP(first), _EP(second)] if group == "inspect_robots.policies" else []
+
+    monkeypatch.setattr(reg, "entry_points", fake_entry_points)
+    monkeypatch.setattr(reg, "_loaded_entrypoints", False)
+    try:
+        with pytest.warns(RuntimeWarning, match="shadowed by an already-registered policy"):
+            registered("policy")
+        assert reg._FACTORIES["policy"][name] is first
+    finally:
+        reg._FACTORIES["policy"].pop(name, None)
+
+
 def test_autoload_opt_out_skips_entrypoints_but_keeps_builtins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

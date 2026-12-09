@@ -55,6 +55,75 @@ in `eval()` and the CLI.
 This is how the ecosystem stays decoupled: this repository is the framework;
 specific simulators, VLA weights, and benchmarks live in their own packages.
 
+### Scaffolding with the CLI
+
+`inspect-robots plugin init` generates a pip-installable skeleton so you do
+not have to copy the conventions by hand:
+
+```bash
+inspect-robots plugin init reach-world --kind embodiment
+cd inspect-robots-reach-world
+uv pip install -e ".[dev]"    # or: pip install -e ".[dev]"
+pytest
+```
+
+The generated package contains:
+
+- `pyproject.toml` registering `reach-world` in the
+  `inspect_robots.embodiments` entry-point group (hatchling build, src layout,
+  the same conventions as the first-party plugins).
+- `src/inspect_robots_reach_world/embodiment.py`: a minimal NumPy-only 2D
+  reach world. Replace `reset`/`step` with your simulator or robot driver.
+- `tests/test_plugin.py`: an entry-point registration test, a conformance
+  test, and a smoke rollout against the built-in `scripted` oracle.
+
+`--kind policy` scaffolds a policy instead: an embodiment-adaptive template
+that adopts the embodiment's spaces through the `bind` hook and emits zero
+actions, with a smoke rollout on the `cubepick` mock world. `--dir PATH`
+chooses the package directory (default: `./inspect-robots-<name>`). The name
+must be lowercase letters, digits, and hyphens, and must not already be
+registered under the chosen kind.
+
+After installing, the component appears in `inspect-robots list` and runs
+like any builtin:
+
+```bash
+inspect-robots run --instruction "reach the cube" \
+    --policy scripted --embodiment reach-world --no-prompt
+```
+
+### Conformance tests
+
+[`check_plugin`](../../src/inspect_robots/conformance.py) validates a
+registered component by name: registration, factory construction, the kind's
+Protocol (callable hooks), `info`/`config`/space metadata types, and, for
+embodiments, the declaration and evaluation-interface checks. It constructs
+the component (and closes an embodiment afterwards), so it executes plugin
+code; pass constructor arguments as keywords.
+[`assert_plugin_conformant`](../../src/inspect_robots/conformance.py) is the
+pytest-friendly wrapper the generated package ships:
+
+```python
+from inspect_robots.conformance import assert_plugin_conformant
+
+def test_conformant() -> None:
+    assert_plugin_conformant("embodiment", "reach-world")
+```
+
+Existing plugins can add the same one-line test for their own entry points.
+For embodiments, the declarative
+[`assert_embodiment_conformant`](../../src/inspect_robots/conformance.py)
+check on `info` remains the hardware-free option; see
+[Authoring an embodiment adapter](adapters.md).
+
+### Duplicate names
+
+Registry names are unique. `register()` raises `ValueError` when a different
+factory claims an existing name (re-registering the same object is a no-op).
+During entry-point discovery the first registration wins: an entry point
+whose name is already registered emits a `RuntimeWarning` and stays shadowed,
+so rename the entry point to expose it.
+
 ### Turning off plugin autoloading
 
 Discovery imports every installed entry point the first time components are

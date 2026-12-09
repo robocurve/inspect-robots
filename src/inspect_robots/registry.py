@@ -7,6 +7,10 @@ groups, so an installed ``inspect-robots-openvla`` appears in ``inspect-robots l
 the user importing it: discovery imports each entry point on first use of
 ``list``/``resolve``.
 
+Duplicate names fail loudly: ``register()`` rejects a second, different factory
+under an existing name, and discovery warns when an entry-point name is shadowed
+by an already-registered component (first registration wins).
+
 Entry-point groups:
 ``inspect_robots.tasks``, ``inspect_robots.policies``, ``inspect_robots.embodiments``,
 ``inspect_robots.scorers``, ``inspect_robots.graders``, ``inspect_robots.sinks``,
@@ -70,7 +74,12 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 def register(kind: Kind, name: str | None = None) -> Callable[[F], F]:
-    """Register a factory under ``kind``/``name`` (defaults to its ``__name__``)."""
+    """Register a factory under ``kind``/``name`` (defaults to its ``__name__``).
+
+    Re-registering the *same* factory object is a no-op (module re-imports stay
+    harmless); registering a *different* factory under an existing name raises
+    ``ValueError`` instead of silently replacing the component.
+    """
     if kind not in _FACTORIES:
         raise ValueError(f"unknown registry kind {kind!r}; valid: {KINDS}")
 
@@ -78,6 +87,12 @@ def register(kind: Kind, name: str | None = None) -> Callable[[F], F]:
         key = name or getattr(factory, "__name__", None)
         if key is None:
             raise ValueError("cannot determine a registry name for the factory")
+        existing = _FACTORIES[kind].get(key)
+        if existing is not None and existing is not factory:
+            raise ValueError(
+                f"a different factory is already registered as {kind} {key!r}; "
+                "choose a different name for this component"
+            )
         _FACTORIES[kind][key] = factory
         return factory
 
@@ -153,6 +168,7 @@ def _ensure_loaded() -> None:
     if not _loaded_entrypoints and not _autoload_disabled():
         for kind, group in _GROUPS.items():
             for ep in entry_points(group=group):
+                already_registered = ep.name in _FACTORIES[kind]
                 try:
                     factory = ep.load()
                 except Exception as exc:
@@ -165,7 +181,22 @@ def _ensure_loaded() -> None:
                         stacklevel=2,
                     )
                     continue
-                _FACTORIES[kind].setdefault(ep.name, factory)
+                if ep.name in _FACTORIES[kind]:
+                    if already_registered:
+                        # First registration wins, but a shadowed plugin must be
+                        # visible: two packages fighting over one name is a
+                        # packaging bug the user needs to see.
+                        warnings.warn(
+                            f"inspect_robots plugin {ep.name!r} from entry-point group "
+                            f"{group!r} is shadowed by an already-registered {kind}; "
+                            "rename the entry point to expose it",
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
+                    # Otherwise the load itself registered the name (a decorator
+                    # inside the plugin module); that registration stands.
+                    continue
+                _FACTORIES[kind][ep.name] = factory
         _loaded_entrypoints = True
 
 

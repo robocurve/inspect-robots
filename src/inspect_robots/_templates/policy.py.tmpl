@@ -1,0 +1,44 @@
+"""A minimal embodiment-adaptive policy: emit zero actions of the right shape.
+
+Replace ``act`` with your model's inference. The ``bind`` hook adopts the
+embodiment's spaces, so this template runs on any embodiment without edits.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+
+from inspect_robots.embodiment import EmbodimentInfo
+from inspect_robots.policy import PolicyConfig, PolicyInfo
+from inspect_robots.scene import Scene
+from inspect_robots.spaces import Box
+from inspect_robots.types import Action, ActionChunk, Observation
+
+
+class $class_name:
+    """Do-nothing policy: hold still for ``chunk_size`` actions per inference."""
+
+    def __init__(self, *, chunk_size: int = 1) -> None:
+        self.chunk_size = chunk_size
+        self.info = PolicyInfo(name="$component_name", action_space=Box(shape=(1,)))
+        self.config = PolicyConfig(action_horizon=chunk_size)
+
+    def bind(self, embodiment_info: EmbodimentInfo) -> None:
+        """Adopt the embodiment's spaces so compatibility checking passes."""
+        self.info = replace(
+            self.info,
+            action_space=embodiment_info.action_space,
+            observation_space=embodiment_info.observation_space,
+        )
+
+    def reset(self, scene: Scene) -> None:
+        """Stateless: nothing to clear between scenes."""
+
+    def act(self, observation: Observation) -> ActionChunk:
+        """Emit ``chunk_size`` zero actions shaped like the action space."""
+        dim = self.info.action_space.dim
+        return ActionChunk(
+            actions=[Action(data=np.zeros(dim, dtype=np.float64)) for _ in range(self.chunk_size)]
+        )

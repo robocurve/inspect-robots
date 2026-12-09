@@ -1,0 +1,8 @@
+```bash
+inspect-robots run --instruction "reach the cube" \
+    --policy scripted --embodiment $component_name --no-prompt
+```
+
+The template world is a 2D reach task compatible with the built-in `scripted`
+oracle, which should score `success_at_end = 1.0`. Replace `reset`/`step` with
+your simulator or robot driver.

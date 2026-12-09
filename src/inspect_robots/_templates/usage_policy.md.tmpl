@@ -1,0 +1,8 @@
+```bash
+inspect-robots run --instruction "reach the cube" \
+    --policy $component_name --embodiment cubepick --no-prompt
+```
+
+The template policy emits zero actions shaped like the embodiment's action
+space (it adopts the spaces through the `bind` hook), so it runs on any
+embodiment but never succeeds. Replace `act` with your model's inference.
