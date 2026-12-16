@@ -18,7 +18,7 @@ from inspect_robots.errors import PolicyError
 from inspect_robots.eval import _describe
 from inspect_robots.log import EvalLog, read_eval_log
 from inspect_robots.mock import CubePickEmbodiment, ScriptedPolicy
-from inspect_robots.policy import PolicyConfig, PolicyInfo
+from inspect_robots.policy import Policy, PolicyConfig, PolicyInfo
 from inspect_robots.scene import Scene
 from inspect_robots.scorer import success_at_end
 from inspect_robots.task import Task
@@ -333,6 +333,29 @@ class _NumpyTimer:
 
     def act(self, observation: Observation) -> ActionChunk:
         return ActionChunk(actions=[Action(data=np.zeros(2))], inference_latency_s=self.latency)
+
+
+def test_custom_action_manager_records_inference_events_and_latency(tmp_path: Path) -> None:
+    class FirstAction:
+        def next_action(
+            self, policy: Policy, observation: Observation, t: int, store: dict[str, Any]
+        ) -> Action:
+            policy.act(observation)
+            return policy.act(observation).actions[0]
+
+    (log,) = ir_eval(
+        _task(max_steps=1),
+        _NumpyTimer(0.125),
+        CubePickEmbodiment(),
+        action_manager=FirstAction(),
+        log_dir=str(tmp_path),
+    )
+    (record_dir,) = log.samples[0].record_dirs
+    assert record_dir is not None
+    document, _ = _record_files(tmp_path, record_dir)
+    assert log.stats.mean_inference_latency_s == 0.125
+    events = [event for event in document["events"] if event["kind"] == "inference"]
+    assert [event["data"]["latency_s"] for event in events] == [0.125, 0.125]
 
 
 @pytest.mark.parametrize(
