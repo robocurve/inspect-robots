@@ -499,6 +499,7 @@ def rollout(
                     record.events.append(operator_message_event(t, text, source))
 
             prev_inferences = len(store.get(_INFER_KEY, []))
+            prev_chunks = len(record.chunks)
             all_approvals = store.get(_APPROVALS_KEY, [])
             last_approvals_idx = store.get("_rollout_last_approvals_idx", 0)
             tail_approvals = [dict(a) for a in all_approvals[last_approvals_idx:]]
@@ -546,12 +547,17 @@ def rollout(
             store["_rollout_replans_seen"] = len(replans)
 
             inferences = store.get(_INFER_KEY, [])
-            if len(inferences) > prev_inferences:
+            new_inferences = inferences[prev_inferences:]
+            if not new_inferences:
+                new_inferences = [
+                    (chunk.latency_s, len(chunk.actions)) for chunk in record.chunks[prev_chunks:]
+                ]
+            if new_inferences:
                 store["_rollout_last_approvals_idx"] = len(all_approvals)
                 if operator_input is not None:
                     store["_rollout_last_operator_msgs_idx"] = len(all_operator_msgs)
-                latency, chunk_len = inferences[-1]
-                record.events.append(inference_event(t, latency, chunk_len))
+                for latency, chunk_len in new_inferences:
+                    record.events.append(inference_event(t, latency, chunk_len))
                 if stream_ok:
                     try:
                         delta = delta_hook()
@@ -733,7 +739,7 @@ def rollout(
         _end_operator_trial(operator_input)
         # Preserve measured latencies even when the trial ends in an error.
         record.inference_latencies = [
-            lat for lat, _ in store.get(_INFER_KEY, []) if lat is not None
+            chunk.latency_s for chunk in record.chunks if chunk.latency_s is not None
         ]
         if policy_reset_ok:  # pragma: no branch - false only while an exception unwinds
             record.policy_transcript = _collect_transcript(policy)
