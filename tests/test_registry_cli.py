@@ -3127,6 +3127,159 @@ def test_view_directory_two_level_video_stamp_skips_then_upgrades(
     assert page.stat().st_mtime_ns == source_ns
 
 
+def test_serve_entry_cache_writes_what_an_uncached_pass_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Twin directories get the same changes; only one is rendered with a cache."""
+    import inspect_robots
+
+    read_log = inspect_robots.read_eval_log
+    render_page = cli._render_log_page
+    reads: dict[str, list[str]] = {"cached": [], "plain": []}
+    renders: dict[str, list[str]] = {"cached": [], "plain": []}
+
+    def counting_read(path: str) -> EvalLog:
+        reads[Path(path).parent.parent.name].append(Path(path).name)
+        return read_log(path)
+
+    def counting_render(log: EvalLog, log_path: Path, out_path: Path, **kwargs: Any) -> int:
+        renders[log_path.parent.parent.name].append(log_path.name)
+        return render_page(log, log_path, out_path, **kwargs)
+
+    monkeypatch.setattr(inspect_robots, "read_eval_log", counting_read)
+    monkeypatch.setattr(cli, "_render_log_page", counting_render)
+    twins = {name: tmp_path / name / "logs" for name in reads}
+    for logs in twins.values():
+        logs.mkdir(parents=True)
+    cache: dict[Path, cli._CachedIndexEntry] = {}
+    seconds = iter(range(1, 100))
+
+    def write(name: str, log: EvalLog | None, *, mtime_ns: int | None = None) -> int:
+        """Give both directories the same file, with the same content and mtime."""
+        stamp = next(seconds) * 1_000_000_000 if mtime_ns is None else mtime_ns
+        text = "not json" if log is None else json.dumps(log.to_dict())
+        for logs in twins.values():
+            (logs / name).write_text(text, encoding="utf-8")
+            os.utime(logs / name, ns=(stamp, stamp))
+        return stamp
+
+    def serve_pass(*, force: bool = False) -> list[str]:
+        """Run one pass per directory, compare them, and return what the cached one parsed."""
+        for names in (*reads.values(), *renders.values()):
+            names.clear()
+        written = {}
+        for name, logs in twins.items():
+            cli._render_view_directory(
+                cli.build_parser().parse_args(["view", str(logs), "--serve"]),
+                logs,
+                force=force,
+                quiet=True,
+                refresh_seconds=2,
+                entry_cache=cache if name == "cached" else None,
+            )
+            pages = {page.name: page.read_bytes() for page in (logs / "html").iterdir()}
+            written[name] = (pages, capsys.readouterr().err)
+        assert written["cached"] == written["plain"]
+        assert renders["cached"] == renders["plain"]
+        assert sorted(reads["plain"]) == sorted(path.name for path in twins["plain"].glob("*.json"))
+        return sorted(reads["cached"])
+
+    def cached_logs() -> set[str]:
+        assert all(path.parent == twins["cached"] for path in cache)
+        return {path.name for path in cache}
+
+    write("done-a.json", _directory_view_log(created="2026-08-06T12:00:00Z"))
+    stamp_b = write(
+        "done-b.json", _directory_view_log(created="2026-08-06T12:01:00Z", instruction="stack")
+    )
+    write("run.live.json", _directory_view_log(created="2026-08-06T12:02:00Z", status="started"))
+    write("broken.json", None)
+
+    # Nothing is cached yet, so the first pass parses every log.
+    assert serve_pass() == ["broken.json", "done-a.json", "done-b.json", "run.live.json"]
+    assert cached_logs() == {"done-a.json", "done-b.json"}
+    # Nothing changed: only the running log and the unreadable file are read.
+    assert serve_pass() == ["broken.json", "run.live.json"]
+    assert renders["cached"] == ["run.live.json"]
+
+    # A rewritten log is parsed again, and its row and page follow.
+    write(
+        "done-a.json",
+        _directory_view_log(created="2026-08-06T12:00:00Z", status="error", errored_trials=1),
+    )
+    assert serve_pass() == ["broken.json", "done-a.json", "run.live.json"]
+    assert renders["cached"] == ["done-a.json", "run.live.json"]
+    # So is one replaced by an older file of the same length, which the page's
+    # own stamp does not notice: the row follows the file either way.
+    write(
+        "done-a.json",
+        _directory_view_log(created="2026-08-06T12:09:00Z", status="error", errored_trials=1),
+        mtime_ns=500_000_000,
+    )
+    assert serve_pass() == ["broken.json", "done-a.json", "run.live.json"]
+    assert renders["cached"] == ["run.live.json"]
+    # And one replaced without its mtime moving: its size gives it away.
+    write(
+        "done-b.json",
+        _directory_view_log(created="2026-08-06T12:01:00Z", instruction="stack the red cubes"),
+        mtime_ns=stamp_b,
+    )
+    assert serve_pass() == ["broken.json", "done-b.json", "run.live.json"]
+    # A page that went missing has to be rendered, which takes the log.
+    for logs in twins.values():
+        (logs / "html" / "done-b.html").unlink()
+    assert serve_pass() == ["broken.json", "done-b.json", "run.live.json"]
+    assert renders["cached"] == ["done-b.json", "run.live.json"]
+
+    # The run finishes: its snapshot goes, the final log arrives, another log is deleted.
+    for logs in twins.values():
+        (logs / "run.live.json").unlink()
+        (logs / "done-a.json").unlink()
+    write("run.json", _directory_view_log(created="2026-08-06T12:02:00Z"))
+    assert serve_pass() == ["broken.json", "run.json"]
+    assert cached_logs() == {"done-b.json", "run.json"}
+    assert serve_pass() == ["broken.json"]
+    assert renders["cached"] == []
+    # A forced pass renders every page again, cached row or not.
+    assert serve_pass(force=True) == ["broken.json", "done-b.json", "run.json"]
+    assert renders["cached"] == ["done-b.json", "run.json"]
+
+
+def test_serve_entry_cache_does_not_keep_a_row_under_a_reassigned_page_name(
+    tmp_path: Path,
+) -> None:
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    reserved = _write_log(_directory_view_log(created="2026-08-06T12:00:00Z"), logs, "index.json")
+    claimant = _write_log(
+        _directory_view_log(created="2026-08-06T12:01:00Z"), logs, "index_log.json"
+    )
+    os.utime(reserved, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(claimant, ns=(2_000_000_000, 2_000_000_000))
+    args = cli.build_parser().parse_args(["view", str(logs), "--serve"])
+    cache: dict[Path, cli._CachedIndexEntry] = {}
+
+    def index(entry_cache: dict[Path, cli._CachedIndexEntry] | None) -> str:
+        result = cli._render_view_directory(
+            args, logs, force=False, quiet=True, refresh_seconds=60, entry_cache=entry_cache
+        )
+        return result.index_path.read_text(encoding="utf-8")
+
+    index(cache)
+    # index.json cannot take index.html, and index_log.json owns index_log.html.
+    assert cache[reserved].entry.page == "index_log_2.html"
+
+    # With the claimant gone, index.json's report is named index_log.html, a
+    # page that already exists. The cached row still names the old page, so
+    # it must not be reused.
+    claimant.unlink()
+    cached_index = index(cache)
+    assert cache[reserved].entry.page == "index_log.html"
+    assert cached_index == index(None)
+
+
 def test_view_no_video_is_parsed_and_forwarded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3394,6 +3547,7 @@ def test_view_serve_fast_live_and_disappearance_passes(
     args = cli.build_parser().parse_args(["view", str(logs), "--serve", "--port", "0"])
     args.host = "127.0.0.1"
     passes: list[int | None] = []
+    caches: list[dict[Path, Any]] = []
     ticks = 0
     live_path = logs / "turns.live.json"
 
@@ -3415,9 +3569,11 @@ def test_view_serve_fast_live_and_disappearance_passes(
         force: bool,
         quiet: bool,
         refresh_seconds: int | None,
+        entry_cache: dict[Path, Any],
     ) -> cli._DirectoryRenderResult:
         assert not force and quiet
         passes.append(refresh_seconds)
+        caches.append(entry_cache)
         return render_result
 
     monkeypatch.setattr(cli, "ThreadingHTTPServer", _FakeHTTPServer)
@@ -3426,6 +3582,8 @@ def test_view_serve_fast_live_and_disappearance_passes(
 
     assert cli._serve_view_directory(args, logs, render_result) == 0
     assert passes == [2, 60]
+    # One dictionary for the life of the loop, or no pass could reuse a row.
+    assert caches[0] == {} and caches[0] is caches[1]
 
 
 def test_view_serve_preserves_sixty_second_idle_cadence(
@@ -3456,8 +3614,9 @@ def test_view_serve_preserves_sixty_second_idle_cadence(
         force: bool,
         quiet: bool,
         refresh_seconds: int | None,
+        entry_cache: dict[Path, Any],
     ) -> cli._DirectoryRenderResult:
-        del force, quiet
+        del force, quiet, entry_cache
         passes.append(refresh_seconds)
         return render_result
 
@@ -3508,6 +3667,7 @@ def test_view_serve_rerender_failure_warns_and_continues(
         force: bool,
         quiet: bool,
         refresh_seconds: int | None,
+        entry_cache: dict[Path, Any] | None = None,
     ) -> cli._DirectoryRenderResult:
         nonlocal quiet_calls
         pass_force_values.append(force)
@@ -3521,6 +3681,7 @@ def test_view_serve_rerender_failure_warns_and_continues(
             force=force,
             quiet=quiet,
             refresh_seconds=refresh_seconds,
+            entry_cache=entry_cache,
         )
 
     def advance_loop(_seconds: float) -> None:
@@ -3567,6 +3728,7 @@ def test_view_serve_keyboard_interrupt_mid_render_exits_cleanly(
         force: bool,
         quiet: bool,
         refresh_seconds: int | None,
+        entry_cache: dict[Path, Any] | None = None,
     ) -> cli._DirectoryRenderResult:
         if quiet:
             raise KeyboardInterrupt
@@ -3576,6 +3738,7 @@ def test_view_serve_keyboard_interrupt_mid_render_exits_cleanly(
             force=force,
             quiet=quiet,
             refresh_seconds=refresh_seconds,
+            entry_cache=entry_cache,
         )
 
     monkeypatch.setattr(cli, "_render_view_directory", interrupted_render)
