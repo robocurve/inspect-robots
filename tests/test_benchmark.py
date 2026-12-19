@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -147,6 +148,43 @@ def test_the_benchmarks_analyzer_groups_results(
     (path,) = (tmp_path / "plain").glob("*.json")
     empty = resolve("analyzer", "benchmarks").analyze([AnnotatedLog.load(path)])
     assert empty.text == "no benchmark runs among these logs\n" and plain.eval.benchmark is None
+
+
+def test_the_benchmarks_analyzer_keeps_colliding_identities_separate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def benchmark(name: str, version: str, task_name: str) -> Benchmark:
+        return Benchmark(name=name, version=version, tasks=[_task(task_name)])
+
+    benchmarks = [
+        benchmark("warehouse v2", "1", "task_a"),
+        benchmark("warehouse", "2 v1", "task_b"),
+    ]
+    paths: list[Path] = []
+    for index, bench in enumerate(benchmarks):
+        directory = tmp_path / str(index)
+        eval_benchmark(
+            bench,
+            "scripted",
+            "cubepick",
+            log_dir=str(directory),
+            store_actions=False,
+            store_records=False,
+        )
+        paths.append(next(directory.glob("*.json")))
+
+    expected_keys = {json.dumps([bench.name, bench.version]) for bench in benchmarks}
+    analyzer = resolve("analyzer", "benchmarks")
+    analysis = analyzer.analyze([AnnotatedLog.load(path) for path in paths])
+    assert set(analysis.data) == expected_keys
+    assert {task["task"] for group in analysis.data.values() for task in group["tasks"]} == {
+        "task_a",
+        "task_b",
+    }
+    reversed_analysis = analyzer.analyze([AnnotatedLog.load(path) for path in reversed(paths)])
+    assert set(reversed_analysis.data) == expected_keys
+    assert main(["analyze", "benchmarks", *(str(path) for path in paths), "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == expected_keys
 
 
 # -- the CLI -----------------------------------------------------------------
