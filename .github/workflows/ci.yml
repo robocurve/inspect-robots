@@ -81,9 +81,9 @@ jobs:
         run: uv run pytest --cov --cov-report=term-missing
 
   # RerunSink is otherwise only exercised against a fake `rerun` module
-  # (test_coverage_completion.py) so an SDK API change wouldn't be caught here.
-  # Install the real, uncapped rerun-sdk>=0.20 floor and run the tests that are
-  # skipped everywhere else so real incompatibilities surface in CI.
+  # (test_coverage_completion.py), so an SDK API change wouldn't be caught
+  # there. Install the locked `rerun` extra from uv.lock and run the real-SDK
+  # tests; canary.yml exercises the uncapped rerun-sdk>=0.20 range weekly.
   test-rerun:
     name: test (rerun extra)
     runs-on: ubuntu-latest
