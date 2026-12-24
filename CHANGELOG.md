@@ -10,6 +10,44 @@ and are compiled into a new version section at release.
 
 <!-- towncrier release notes start -->
 
+## [1.1.0] - 2026-12-24
+
+### Added
+
+- **Core:** `inspect-robots doctor` now checks every configured
+  component name against the registry and the declared runtime modules
+  of each resolved factory before constructing the embodiment.
+  Unresolved names are reported together with the registered names, the
+  existing embodiment, device-slot, and conformance diagnostics still
+  run, and the command exits nonzero when any check fails. An unresolved
+  configured policy no longer passes `doctor` to fail on the first run
+  ([plan 0089](plans/0089-doctor-resolution-preflight.md)). ([#50](https://github.com/robocurve/inspect-robots/issues/50))
+- **Agent:** `-P toolset=plus` (IR+) offers the controller coding agents write
+  for themselves when they drive arms directly, with its arguments and motion:
+  `go` solves IK once for an `arm`'s goal pose (x, y, z with yaw, tilt, roll in
+  degrees, or a rotation matrix) on the arm's kinematic model and eases all its
+  joints there together; `move_joints`, `grip`, `park`, `state`, `look`, `wait`,
+  and `sequence` (several steps in one call). Several calls per turn run in
+  order, and moves stream at the embodiment's control rate (the controllers ran
+  at 40 Hz). It needs a joint-position action space, `-P kinematics=module:factory`
+  naming the arms' model, and scipy (the `plus` extra).
+- **Docs:** the README's supported-embodiments table lists the Seeed reBot Arm B601-RS (`b601`), from [inspect-robots-b601](https://github.com/kyeshmz/inspect-robots-b601).
+
+### Fixed
+
+- **Core:** approval details are no longer limited to the built-in `clamped` / `delta_clamped` flags. When a guard modifies an action, the rollout now also reports the meta keys it *newly* sets to a truthy value relative to the action it reviewed (string values render as `key=value`), so third-party guards (for example a collision guard holding an arm) can explain their intervention to the policy via `observation.extra["approvals"]` instead of surfacing `detail: None`. ([#566](https://github.com/robocurve/inspect-robots/issues/566))
+- `eval()` no longer silently drops the compatibility report: soft mismatches such as an action-frame difference between policy and embodiment are now surfaced as Python `UserWarning`s before the rollout starts (the raw action vector is still executed, per the warning-severity contract). ([#593](https://github.com/robocurve/inspect-robots/issues/593))
+- **Core:** `-P`/`-E`/`-G` values and config.ini args with a leading zero, such as
+  the RealSense serial `035622060973`, stay strings instead of being parsed as
+  integers that silently drop the zeros. Numeric settings such as `max_steps` and
+  `rerun_port` still parse `0300` as `300`.
+
+### Security
+
+- **Repo:** bumped locked `vite` to 8.3.8 in the issue bot's `package-lock.json` to
+  clear a critical Dependabot alert (GHSA-p4f5-76q4-ffq7).
+
+
 ## [1.0.0] - 2026-11-04
 
 ### Added
