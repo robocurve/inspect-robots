@@ -1,0 +1,1 @@
+**Core:** a rubric name with a trailing newline, such as `"success\n"`, is now rejected like any other name that is not a simple identifier. It used to pass validation because `$` also matches before a final newline.
