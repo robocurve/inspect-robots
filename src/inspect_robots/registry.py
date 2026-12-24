@@ -10,7 +10,8 @@ the user importing it: discovery imports each entry point on first use of
 Entry-point groups:
 ``inspect_robots.tasks``, ``inspect_robots.policies``, ``inspect_robots.embodiments``,
 ``inspect_robots.scorers``, ``inspect_robots.graders``, ``inspect_robots.sinks``,
-``inspect_robots.operator_inputs``.
+``inspect_robots.operator_inputs``, ``inspect_robots.analyzers``, ``inspect_robots.guards``,
+``inspect_robots.benchmarks``.
 
 Set ``INSPECT_ROBOTS_DISABLE_PLUGIN_AUTOLOAD`` to any non-empty value to skip
 entry-point discovery: only in-tree builtins and components registered by hand
