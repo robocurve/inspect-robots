@@ -12,11 +12,13 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from inspect_robots._chatwire import HttpPost, _ChatHTTPError, chat_completion
 from inspect_robots.errors import ConfigError
+from inspect_robots.frames import FrameRef
 from inspect_robots.rubric import reads_judgements
 
 if TYPE_CHECKING:
@@ -114,6 +116,23 @@ _BOTH_FRAMES_SENTENCE = (
 _FINAL_FRAMES_SENTENCE = "You will see the final frames (after the trial ended)."
 
 
+def _camera_frames(
+    frames: Mapping[str, npt.NDArray[np.uint8] | FrameRef], max_cameras: int
+) -> list[tuple[str, npt.NDArray[np.uint8]]]:
+    """Take the first nonempty frames by camera name, loading refs only as needed."""
+    selected = []
+    for camera in sorted(frames):
+        source = frames[camera]
+        frame = source.load() if isinstance(source, FrameRef) else source
+        # The isaacsim adapter can return empty arrays during render warm-up.
+        if frame.size == 0:
+            continue
+        selected.append((camera, frame))
+        if len(selected) == max_cameras:
+            break
+    return selected
+
+
 def _phase_frames(
     step: StepRecord, *, final: bool, max_cameras: int
 ) -> list[tuple[str, npt.NDArray[np.uint8]]]:
@@ -124,12 +143,8 @@ def _phase_frames(
     Cameras come back name-sorted and capped so the prompt is deterministic.
     """
     inline = step.result.observation.images if final else step.observation.images
-    if inline:
-        return [(camera, inline[camera]) for camera in sorted(inline)[:max_cameras]]
-    refs = (step.result_image_refs if final else step.image_refs) or {}
-    # Cap before loading: skipped cameras cost no disk reads, and a corrupt
-    # frame beyond the cap cannot degrade the trial.
-    return [(camera, refs[camera].load()) for camera in sorted(refs)[:max_cameras]]
+    refs = step.result_image_refs if final else step.image_refs
+    return _camera_frames(inline or refs or {}, max_cameras)
 
 
 def _parked_frames(record: Record, max_cameras: int) -> list[tuple[str, npt.NDArray[np.uint8]]]:
@@ -141,11 +156,7 @@ def _observation_frames(
     observation: Observation | None, max_cameras: int
 ) -> list[tuple[str, npt.NDArray[np.uint8]]]:
     """An in-memory observation's frames, name-sorted and capped."""
-    if observation is None or not observation.images:
-        return []
-    return [
-        (camera, observation.images[camera]) for camera in sorted(observation.images)[:max_cameras]
-    ]
+    return _camera_frames(observation.images, max_cameras) if observation is not None else []
 
 
 class _VLMGrader:

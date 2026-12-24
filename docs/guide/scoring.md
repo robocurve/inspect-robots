@@ -93,6 +93,11 @@ first and last frames against a rubric (the reserved
 [`VLMScorer`](../../src/inspect_robots/scorer.py) interface predates it
 and stays a stub, because R6 requires scorers to be pure readers).
 
+The `vlm` grader skips empty frames from cameras that are still warming up.
+For each phase it takes up to `max_cameras` nonempty frames in camera name
+order. It can grade from final frames alone. Without a final frame, the
+trial stays ungraded.
+
 Every attended CLI run is graded by default, registered tasks included, so
 judgement-reading scorers (the `operator` scorer, or task scorers that fall
 back to `operator_judgement`) work with operator-in-the-loop embodiments and

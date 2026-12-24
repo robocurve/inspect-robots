@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -340,6 +341,47 @@ def test_vlm_grader_without_initial_frames_reworks_the_frames_sentence(
     assert _labels(parts) == ["final frame, camera 'cam'"]
 
 
+@pytest.mark.parametrize("store_frames", [False, True])
+def test_vlm_grader_uses_final_frames_when_the_camera_is_warming_up_at_reset(
+    store_frames: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class WarmingUp(CubePickEmbodiment):
+        def reset(self, scene: Scene, *, seed: int | None = None) -> Observation:
+            obs = super().reset(scene, seed=seed)
+            return replace(obs, images={"top": np.empty((0,), dtype=np.uint8)})
+
+    post = _CapturePost()
+    task = Task(name="warmup", scenes=[_scene()], max_steps=1, scorer="operator")
+    (log,) = ir_eval(
+        task,
+        ScriptedPolicy(),
+        WarmingUp(),
+        log_dir=str(tmp_path),
+        grader=_vlm(post, monkeypatch),
+        store_frames=store_frames,
+        seed=0,
+    )
+
+    assert log.status == "success"
+    assert log.results.metrics == {"operator": 1.0}
+    assert _labels(post.message_parts()) == ["final frame, camera 'top'"]
+
+
+def test_vlm_grader_skips_empty_cameras_before_applying_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    post = _CapturePost()
+    black = _frame(0)
+    record = _framed_record(
+        final={"a": np.empty((0, 4, 3), dtype=np.uint8), "b": black, "c": _frame(2)}
+    )
+
+    _vlm(post, monkeypatch, max_cameras=1).grade(record, _scene())
+
+    assert _labels(post.message_parts()) == ["final frame, camera 'b'"]
+    assert _image_urls(post.message_parts()) == [png_data_url(black)]
+
+
 def test_vlm_grader_prefers_parked_frames_and_records_provenance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -377,7 +419,9 @@ def test_vlm_grader_sorts_and_caps_parked_cameras(
     ]
 
 
-@pytest.mark.parametrize("parked", [None, Observation()])
+@pytest.mark.parametrize(
+    "parked", [None, Observation(), Observation(images={"cam": np.empty((0,), dtype=np.uint8)})]
+)
 def test_vlm_grader_falls_back_when_parked_frames_are_absent(
     parked: Observation | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -455,6 +499,7 @@ def test_vlm_grader_never_loads_frames_beyond_the_camera_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = FrameStore(str(tmp_path / "frames"))
+    empty = store.put("trial", 1, "a", np.empty((0,), dtype=np.uint8))
     kept = store.put("trial", 1, "a_cam", _frame(7))
     corrupt = store.put("trial", 1, "z_cam", _frame(8))
     Path(corrupt.path).unlink()
@@ -464,7 +509,7 @@ def test_vlm_grader_never_loads_frames_beyond_the_camera_cap(
             observation=Observation(),
             action=Action(data=np.zeros(2)),
             result=StepResult(observation=Observation()),
-            result_image_refs={"a_cam": kept, "z_cam": corrupt},
+            result_image_refs={"a": empty, "a_cam": kept, "z_cam": corrupt},
         )
     ]
     record = Record(scene_id="s", epoch=0, seed=0, steps=steps)
@@ -514,15 +559,18 @@ def test_vlm_grader_degrades_without_final_frames(
     grader = _vlm(post, monkeypatch)
     empty = Record(scene_id="s", epoch=0, seed=0)
     framed_but_bare = _framed_record(final={})
+    warming_up = _framed_record(final={"top": np.empty((0,), dtype=np.uint8)})
 
     grader.grade(empty, _scene())
     grader.grade(framed_but_bare, _scene())
+    grader.grade(warming_up, _scene())
 
     assert post.requests == []
     assert empty.operator_judgement is None
     assert framed_but_bare.operator_judgement is None
+    assert warming_up.operator_judgement is None
     err = capsys.readouterr().err
-    assert err.count("vlm grader: no final frames recorded; trial left ungraded") == 2
+    assert err.count("vlm grader: no final frames recorded; trial left ungraded") == 3
 
 
 def test_vlm_grader_degrades_on_frame_load_failure(
