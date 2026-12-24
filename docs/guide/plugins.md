@@ -160,3 +160,16 @@ inspect-robots run --task my-task --policy xpolicylab --embodiment isaacsim \
 ```
 
 See each plugin's linked README for its full configuration reference.
+
+## Community plugins
+
+These plugins are maintained outside this repository by their authors. Each is
+installed with `pip` and registers through the same entry points as the
+first-party packages.
+
+- [`relia-robotics`](https://github.com/stock-code/relia): an analyzer
+  (`inspect-robots analyze relia`, registered in `inspect_robots.analyzers`).
+  It reads one or more EvalLogs and gives each success rate with its sample
+  size and a 95% interval, a paired verdict for two logs on their shared scenes
+  and epochs, and rank ranges for three or more; `--out` writes a reliability
+  card. `pip install relia-robotics`.

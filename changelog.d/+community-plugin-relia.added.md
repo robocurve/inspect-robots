@@ -1,0 +1,1 @@
+**Docs:** List [`relia-robotics`](https://github.com/stock-code/relia) under "Community plugins" in the plugins guide: an externally maintained analyzer that adds 95% intervals, paired verdicts and rank ranges to `inspect-robots analyze`.
