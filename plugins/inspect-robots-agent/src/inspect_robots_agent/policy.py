@@ -194,9 +194,9 @@ _PLUS_PROMPT_EDITS = (
     ),
     (
         "Respond with exactly one tool call per turn. ",
-        "You may make several tool calls in one turn: they run one after another, in "
-        "order, each motion playing out before the next call starts, and a call that "
-        "fails skips the rest of the turn. `sequence` holds several steps in one call "
+        "You may make several tool calls in one turn. They run in order, even if a "
+        "replan cuts a move or wait short. A failed call skips the rest of the turn. "
+        "`sequence` holds several steps in one call "
         "and runs them the same way. `state` and `look` report what is true at "
         "their place in the turn. The next observation arrives when the turn's calls "
         "have run. ",
@@ -1627,7 +1627,10 @@ class LLMAgentPolicy(PolicyBase):
         if turn.in_flight is not None:
             call, report = turn.in_flight
             turn.in_flight = None
-            self._plus_report(call, report(observation))
+            text = report(observation)
+            if note := _replan_note(observation):
+                text = text.rstrip(".") + "." + note
+            self._plus_report(call, text)
         while turn.calls:
             call = turn.calls.pop(0)
             if turn.skip is not None:

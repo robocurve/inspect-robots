@@ -280,8 +280,10 @@ How the motion works, as the controllers did it:
 How a turn runs:
 
 - **Several calls per turn:** the calls run one after another, in order. Each
-  move plays out before the next call starts, and its result (the pose reached,
-  read back from the measured joints) is written once it has. The model gets
+  move's result uses the measured joints before the next call starts. If the
+  action manager replans early, the result reports how many steps played out
+  of the full chunk (including settling) and any trigger reason. This also
+  applies to `wait`. Without usable step counts, progress is unknown. The model gets
   the next observation, and the next LLM call, only when every call of the
   turn has run.
 - **`sequence` is one call holding several steps:** its steps run exactly as

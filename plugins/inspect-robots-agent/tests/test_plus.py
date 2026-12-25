@@ -20,6 +20,7 @@ import pytest
 from scipy.spatial.transform import Rotation  # type: ignore[import-untyped]
 
 from inspect_robots import eval as ir_eval
+from inspect_robots.action_manager import DefaultActionManager
 from inspect_robots.embodiment import EmbodimentInfo
 from inspect_robots.errors import ConfigError
 from inspect_robots.mock import CubePickEmbodiment
@@ -177,14 +178,23 @@ def _policy(script: _Script, **kwargs: Any) -> LLMAgentPolicy:
     )
 
 
-def _run(script: _Script, arms: _Arms, tmp_path: Path, max_steps: int = 400) -> None:
+def _run(
+    script: _Script,
+    arms: _Arms,
+    tmp_path: Path,
+    max_steps: int = 400,
+    *,
+    action_manager: DefaultActionManager | None = None,
+) -> None:
     task = Task(
         name="t",
         scenes=[Scene(id="s0", instruction="tidy up", init_seed=0)],
         scorer=success_at_end(),
         max_steps=max_steps,
     )
-    logs = ir_eval(task, _policy(script), arms, log_dir=str(tmp_path))
+    logs = ir_eval(
+        task, _policy(script), arms, log_dir=str(tmp_path), action_manager=action_manager
+    )
     assert logs[0].status == "success", logs[0].error
 
 
@@ -406,6 +416,73 @@ def test_a_sequence_runs_like_separate_calls_and_answers_once(tmp_path: Path) ->
     observation = script.requests[1]["messages"][-1]["content"]
     texts = [p["text"] for p in observation if p["type"] == "text"]
     assert any(t.startswith(f"From look at step {move}") for t in texts)
+
+
+def test_sequence_reports_partial_steps_per_call(tmp_path: Path) -> None:
+    class _LaggingGripper(_Arms):
+        def _observe(self, instruction: str | None) -> Observation:
+            obs = super()._observe(instruction)
+            if self.q[6] < 0.9:
+                obs.state["joint_pos"][6] = 0.9
+            return obs
+
+    steps = [
+        {"tool": "wait", "seconds": 2.0},
+        {"tool": "go", "arm": "left", "x": 0.4, "y": 0.0, "z": 0.2},
+        {"tool": "move_joints", "arm": "right", "joints": [0.2, 0, 0.2, 0, 0, 0]},
+        {"tool": "grip", "arm": "left", "opening": 0.0},
+        {"tool": "wait", "seconds": 0.5},
+    ]
+    script = _Script(_calls(("sequence", {"steps": steps})), _calls(_DONE))
+    arms = _LaggingGripper()
+    _run(script, arms, tmp_path, action_manager=DefaultActionManager(replan_interval=5))
+
+    assert len(arms.actions) == 5 * len(steps) + 1  # plus the terminal hold
+    (answer,) = _tool_messages(script.requests[1])
+    wait, go, move, grip, full = answer.splitlines()
+    assert "waited 5 of 20 steps" in wait
+    assert "5 of 15 steps" in go and "mm from the target" in go
+    assert "5 of 15 steps" in move and "now joints" in move
+    assert "gripper target 0.00" in grip and "reads 0.900 after 5 of 17 steps" in grip
+    # The wait holds the last command, distinct from both the readback and the goal.
+    assert 0.0 < arms.actions[19][6] < 0.9
+    assert arms.actions[20][6] == arms.actions[19][6]
+    assert full == "5. wait: waited 0.5s"
+
+
+def test_triggered_park_reports_partial_motion_and_measured_pose(tmp_path: Path) -> None:
+    class _Trigger:
+        name = "check_pose"
+
+        def should_replan(
+            self, observation: Observation, t: int, store: dict[str, Any]
+        ) -> str | None:
+            return "check the pose" if t == 7 else None
+
+    move = {"arm": "left", "joints": [0.4, 0, 0.2, 0, 0, 0], "seconds": 0.2}
+    script = _Script(_calls(("move_joints", move), ("park", {"arm": "left"})), _calls(_DONE))
+    arms = _Arms()
+    _run(script, arms, tmp_path, action_manager=DefaultActionManager(triggers=[_Trigger()]))
+
+    moved, parked = _tool_messages(script.requests[1])
+    assert "moved over 0.2s" in moved
+    assert "3 of 27 steps" in parked and "check the pose" in parked
+    assert "at its start pose" not in parked
+    assert arms.actions[6][0] > _start()[0]
+    assert f"grasp point ({arms.actions[6][0]:+.3f}," in parked
+
+
+def test_wait_without_step_counts_does_not_claim_the_full_duration() -> None:
+    script = _Script(_calls(("wait", {"seconds": 2.0})), _calls(_DONE))
+    arms = _Arms()
+    policy = _policy(script)
+    policy.bind(arms.info)
+    scene = Scene(id="s0", instruction="wait")
+    policy.reset(scene)
+    chunk = policy.act(arms.reset(scene))
+    policy.act(arms.step(chunk.actions[0]).observation)
+    (answer,) = _tool_messages(script.requests[1])
+    assert "unknown" in answer and "2.0s" not in answer
 
 
 def test_a_failing_step_skips_the_rest_of_its_sequence_and_turn(tmp_path: Path) -> None:
