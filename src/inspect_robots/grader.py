@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from inspect_robots._chatwire import HttpPost, _ChatHTTPError, chat_completion
 from inspect_robots.errors import ConfigError
-from inspect_robots.rubric import reads_judgements
+from inspect_robots.rubric import SAFETY, reads_judgements
 
 if TYPE_CHECKING:
     import numpy as np
@@ -272,17 +272,27 @@ class _VLMGrader:
         with text (``eval()`` passes the task's rubrics merged with the scene's),
         preferring one scored from judgements so the verdict lands on a rubric
         that reads it; then the constructed ``rubric``/``rubric_file``. A grader
-        makes one judgement per trial, so only one rubric text is judged; the
-        name is ``None`` unless it came from the scene's rubrics.
+        makes one judgement per trial, so only one rubric text is judged.
+
+        The metadata and constructed texts say whether the task was done, so
+        their verdict is named for the first judgement-scored rubric that is not
+        a safety one, whatever the declared order. When every judgement-scored
+        rubric is a safety one, the first is judged instead of the metadata text,
+        which would otherwise score safety without asking about it. The name is
+        ``None`` when no such rubric takes the verdict.
         """
+        reading = [rubric for rubric in scene.rubrics if reads_judgements(rubric)]
+        task_done = next((rubric.name for rubric in reading if rubric.kind != SAFETY), None)
         scene_rubric = scene.metadata.get("rubric")
         if isinstance(scene_rubric, str) and scene_rubric.strip():
-            return scene_rubric, None
+            if reading and task_done is None:
+                return reading[0].text or reading[0].name, reading[0].name
+            return scene_rubric, task_done
         with_text = [rubric for rubric in scene.rubrics if rubric.text.strip()]
         judged = [rubric for rubric in with_text if reads_judgements(rubric)]
         for rubric in judged or with_text:
             return rubric.text, rubric.name
-        return self._rubric, None
+        return self._rubric, task_done
 
     def _messages(
         self,

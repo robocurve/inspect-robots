@@ -187,8 +187,9 @@ Without a rubric the grader
 uses a strict default: success only if the frames show the instruction
 completed, failure when the outcome is ambiguous or not visible. A scene that
 carries its own rubric at `scene.metadata["rubric"]` (what `--auto-task`
-generates) wins over all of these for that trial. `-G` without any selected
-grader is an error rather than a silent no-op.
+generates) wins over all of these for that trial, unless every operator-scored
+rubric of the scene is a safety one: the grader then judges the first of those.
+`-G` without any selected grader is an error rather than a silent no-op.
 
 The log records what actually graded the run. `EvalSpec.grader` holds the
 grader's name and `EvalSpec.grader_config` holds its effective configuration,
