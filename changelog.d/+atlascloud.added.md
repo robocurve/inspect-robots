@@ -1,0 +1,1 @@
+**Agent plugin:** `atlascloud/<org>/<model>` model ids now resolve directly to [Atlas Cloud](https://www.atlascloud.ai/docs?utm_source=github&utm_medium=link&utm_campaign=inspect-robots) when `ATLASCLOUD_API_KEY` is set; without it they fall back to OpenRouter as before.
