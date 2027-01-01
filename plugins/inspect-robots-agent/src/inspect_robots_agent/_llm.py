@@ -52,6 +52,7 @@ _DIRECT_PROVIDERS: dict[str, _DirectProvider] = {
     "groq": _DirectProvider("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "mistralai": _DirectProvider("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
     "deepseek": _DirectProvider("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"),
+    "atlascloud": _DirectProvider("https://api.atlascloud.ai/v1", "ATLASCLOUD_API_KEY"),
     "thinkingmachines": _DirectProvider(
         "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1",
         "TINKER_API_KEY",
@@ -135,7 +136,7 @@ def resolve_provider(
        key is allowed (local vLLM/Ollama endpoints are typically keyless).
     2. A known ``prefix/*`` model + that provider's key (``_DIRECT_PROVIDERS``:
        anthropic, openai, google, x-ai/xai, groq, mistralai, deepseek,
-       thinkingmachines): the provider's own endpoint, with the prefix
+       atlascloud, thinkingmachines): the provider's own endpoint, with the prefix
        stripped unless the entry requires the full id. ``native_wires`` names
        the protocols the caller can speak; entries on other wires do not claim
        and the ladder continues. Ids ending in a known OpenRouter variant

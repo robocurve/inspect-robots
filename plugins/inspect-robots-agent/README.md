@@ -44,6 +44,7 @@ Providers resolved directly by prefix:
 | `groq/*` | `GROQ_API_KEY` | Groq (rest of the id passed through, slashes and all) |
 | `mistralai/*` | `MISTRAL_API_KEY` | Mistral |
 | `deepseek/*` | `DEEPSEEK_API_KEY` | DeepSeek |
+| `atlascloud/*` | `ATLASCLOUD_API_KEY` | [Atlas Cloud](https://www.atlascloud.ai/docs?utm_source=github&utm_medium=link&utm_campaign=inspect-robots) (rest of the id passed through, e.g. `atlascloud/deepseek-ai/deepseek-v4-flash`; keys at [console](https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=inspect-robots)) |
 | `thinkingmachines/*` | `TINKER_API_KEY` | Tinker Messages API (full model id passed through) |
 
 ### Gemini Robotics ER 2

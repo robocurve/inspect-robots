@@ -168,6 +168,13 @@ def test_openrouter_is_the_universal_fallback() -> None:
         ),
         ("mistralai/mistral-medium-3", "MISTRAL_API_KEY", "api.mistral.ai", "mistral-medium-3"),
         ("deepseek/deepseek-chat", "DEEPSEEK_API_KEY", "api.deepseek.com", "deepseek-chat"),
+        # Atlas Cloud ids are themselves org/model; only the first segment routes.
+        (
+            "atlascloud/deepseek-ai/deepseek-v4-flash",
+            "ATLASCLOUD_API_KEY",
+            "api.atlascloud.ai",
+            "deepseek-ai/deepseek-v4-flash",
+        ),
     ],
 )
 def test_direct_provider_table(model: str, key_env: str, host: str, bare: str) -> None:
@@ -266,6 +273,25 @@ def test_guided_error_names_the_new_provider_keys() -> None:
     assert "google/*" in message
     assert "TINKER_API_KEY" in message
     assert "thinkingmachines/*" in message
+
+
+def test_atlascloud_without_its_key_falls_back_to_openrouter_and_is_named_in_hints() -> None:
+    p = resolve_provider(
+        model="atlascloud/deepseek-ai/deepseek-v4-flash",
+        base_url=None,
+        api_key_env=None,
+        env={"OPENROUTER_API_KEY": "or-key"},
+    )
+    assert "openrouter.ai" in p.base_url
+    assert p.model == "atlascloud/deepseek-ai/deepseek-v4-flash"
+    with pytest.raises(ConfigError) as excinfo:
+        resolve_provider(
+            model="atlascloud/deepseek-ai/deepseek-v4-flash",
+            base_url=None,
+            api_key_env=None,
+            env={},
+        )
+    assert "$ATLASCLOUD_API_KEY for atlascloud/*" in str(excinfo.value)
 
 
 def test_default_native_wire_key_hints_omit_messages_only_providers() -> None:
