@@ -2509,6 +2509,19 @@ class _DirectoryRenderResult(NamedTuple):
     index_path: Path
 
 
+class _CachedIndexEntry(NamedTuple):
+    """A completed log's index row, with the file identity it was parsed from."""
+
+    mtime_ns: int
+    size: int
+    entry: IndexEntry
+
+
+def _page_is_current(page_path: Path, stamp_ns: int) -> bool:
+    """Whether a rendered page exists and carries its source log's stamp."""
+    return page_path.exists() and page_path.stat().st_mtime_ns >= stamp_ns - _STAMP_TICK_SLACK_NS
+
+
 _LIVE_REDIRECT_SENTINEL = "<!-- inspect-robots live redirect stub -->"
 
 
@@ -2531,8 +2544,16 @@ def _render_view_directory(
     force: bool,
     quiet: bool,
     refresh_seconds: int | None,
+    entry_cache: dict[Path, _CachedIndexEntry] | None = None,
 ) -> _DirectoryRenderResult:
-    """Render one incremental logs-directory pass and return its output paths."""
+    """Render one incremental logs-directory pass and return its output paths.
+
+    ``entry_cache`` is for a caller that renders the same directory again and
+    again (the ``--serve`` loop). Hand every pass the same dictionary and a
+    completed log is parsed once: while its file keeps the same mtime and size
+    and its page is current, later passes reuse its index row. Without a
+    cache, every pass parses every log.
+    """
     from inspect_robots import read_eval_log
 
     if args.out == "-":
@@ -2560,16 +2581,15 @@ def _render_view_directory(
     pages_written = 0
     bytes_written = 0
     total = len(log_paths)
-    # One pass, one parse per log, nothing retained beyond its row: a log that
-    # fails to read or render (e.g. replaced mid-run by a concurrent writer)
-    # becomes an error row instead of sinking the index.
+    # One pass, at most one parse per log, nothing retained beyond its row: a
+    # log that fails to read or render (e.g. replaced mid-run by a concurrent
+    # writer) becomes an error row instead of sinking the index.
     for index, log_path in enumerate(log_paths, start=1):
         page_name = page_names[log_path]
         page_path = out_dir / page_name
         is_live_path = log_path.name.endswith(".live.json")
         try:
             source_stat = log_path.stat()
-            log = read_eval_log(str(log_path))
             suppressed_tier = args.serve or args.no_video
             # The suppressed-tier stamp sits a full 2 microseconds below the
             # source mtime, and the gate allows 1 microsecond of slack:
@@ -2580,11 +2600,21 @@ def _render_view_directory(
                 0,
                 source_stat.st_mtime_ns - (_SUPPRESSED_STAMP_DELTA_NS if suppressed_tier else 0),
             )
+            cached = None if entry_cache is None else entry_cache.get(log_path)
+            if (
+                cached is not None
+                and not force
+                and (cached.mtime_ns, cached.size) == (source_stat.st_mtime_ns, source_stat.st_size)
+                and cached.entry.page == page_name
+                and _page_is_current(page_path, stamp_ns)
+            ):
+                # Same file as the pass that parsed it, and nothing to render:
+                # the row is all this pass needs.
+                entries.append(cached.entry)
+                continue
+            log = read_eval_log(str(log_path))
             render_page = (
-                force
-                or log.status == "started"
-                or not page_path.exists()
-                or page_path.stat().st_mtime_ns < stamp_ns - _STAMP_TICK_SLACK_NS
+                force or log.status == "started" or not _page_is_current(page_path, stamp_ns)
             )
             if render_page:
                 if not quiet:
@@ -2617,7 +2647,14 @@ def _render_view_directory(
                         ns=(source_stat.st_atime_ns, stamp_ns),
                     )
                 pages_written += 1
-            entries.append(_index_entry(log, log_path, page_name))
+            entry = _index_entry(log, log_path, page_name)
+            if entry_cache is not None and log.status != "started":
+                # A started log is rendered again on every pass, so only a
+                # completed log's row is worth keeping.
+                entry_cache[log_path] = _CachedIndexEntry(
+                    source_stat.st_mtime_ns, source_stat.st_size, entry
+                )
+            entries.append(entry)
         except FileNotFoundError:
             if is_live_path:
                 continue
@@ -2627,6 +2664,11 @@ def _render_view_directory(
         except Exception as exc:
             print(f"warning: could not read or render {log_path.name}: {exc}", file=sys.stderr)
             entries.append(_unreadable_index_entry(log_path, exc))
+
+    if entry_cache is not None:
+        # A log that left the directory takes its row with it.
+        for gone in entry_cache.keys() - page_names.keys():
+            del entry_cache[gone]
 
     for live_page in out_dir.glob("*.live.html"):
         if live_page.name in backed_live_pages:
@@ -2726,6 +2768,9 @@ def _serve_view_directory(
     server_thread_started = False
     previous_live_set: set[str] = set()
     accumulated_seconds = 0
+    # Loop memory, for speed only: with a run in progress a pass runs every
+    # tick, and without this each one would parse every log in the directory.
+    entry_cache: dict[Path, _CachedIndexEntry] = {}
     try:
         signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
         sigterm_installed = True
@@ -2753,6 +2798,7 @@ def _serve_view_directory(
                     refresh_seconds=(
                         _SERVE_LIVE_RERENDER_SECONDS if live_set else _SERVE_RERENDER_SECONDS
                     ),
+                    entry_cache=entry_cache,
                 )
             except (Exception, SystemExit) as exc:
                 print(f"warning: re-render failed: {exc}", file=sys.stderr)
