@@ -58,8 +58,8 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
-from contextlib import ExitStack, suppress
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -1876,128 +1876,132 @@ def _cmd_run(args: argparse.Namespace) -> int:
     # Attendedness picks the default grader, never gates grader wiring
     # (plan 0049). Built and preflighted before any component (plan 0085).
     grader = _build_grader(args, defaults)
-    resolved = _resolve_components(args, defaults)
-    embodiment = resolved.embodiment
+    resolved: _ResolvedComponents | None = None
     voice_input: OperatorInput | None = None
     speaker_sink: LogSink | None = None
     live_sink: LiveLogSink | None = None
     rerun_sink: LogSink | None = None
-    try:
-        if is_auto:
-            import inspect_robots.taskgen
-            from inspect_robots.errors import ConfigError
+    sink: JsonLogSink | None = None
+    with _termination_signals_as_interrupt():
+        try:
+            resolved = _resolve_components(args, defaults)
+            embodiment = resolved.embodiment
+            if is_auto:
+                import inspect_robots.taskgen
+                from inspect_robots.errors import ConfigError
 
-            # Config supplies generator defaults; explicit -A wins per key.
-            # A persisted [taskgen.args] seed collides with the explicit
-            # kwarg below and fails loudly: the seed knob is --seed.
-            taskgen_kvs = {**defaults.taskgen_args, **_parse_kvs(args.auto_task_args)}
-            try:
-                scene = inspect_robots.taskgen.generate_scene(
-                    resolved.embodiment,
-                    seed=args.seed,
-                    **taskgen_kvs,
+                # Config supplies generator defaults; explicit -A wins per key.
+                # A persisted [taskgen.args] seed collides with the explicit
+                # kwarg below and fails loudly: the seed knob is --seed.
+                taskgen_kvs = {**defaults.taskgen_args, **_parse_kvs(args.auto_task_args)}
+                try:
+                    scene = inspect_robots.taskgen.generate_scene(
+                        resolved.embodiment,
+                        seed=args.seed,
+                        **taskgen_kvs,
+                    )
+                except ConfigError as exc:
+                    raise SystemExit(str(exc)) from exc
+                except TypeError as exc:
+                    raise SystemExit(
+                        f"invalid arguments for automatic task generation: {exc}; "
+                        "check [taskgen.args] and -A k=v"
+                    ) from exc
+                task = Task(
+                    name="auto",
+                    scenes=[scene],
+                    scorer=scorer,
+                    max_steps=cast(int, max_steps),
+                    metadata={
+                        "adhoc": True,
+                        "auto_task": True,
+                        "instruction": scene.instruction,
+                    },
                 )
-            except ConfigError as exc:
-                raise SystemExit(str(exc)) from exc
-            except TypeError as exc:
-                raise SystemExit(
-                    f"invalid arguments for automatic task generation: {exc}; "
-                    "check [taskgen.args] and -A k=v"
-                ) from exc
-            task = Task(
-                name="auto",
-                scenes=[scene],
-                scorer=scorer,
-                max_steps=cast(int, max_steps),
-                metadata={
-                    "adhoc": True,
-                    "auto_task": True,
-                    "instruction": scene.instruction,
-                },
-            )
-            print(f"auto task: {scene.instruction}")
-            print("rubric:")
-            rubric = cast(str, scene.metadata["rubric"])
-            for line in rubric.splitlines():
-                print(f"  {line}")
-        task = cast(Task, task)
-        if args.epochs is not None:
-            task = _apply_epochs_or_exit(task, args.epochs)
+                print(f"auto task: {scene.instruction}")
+                print("rubric:")
+                rubric = cast(str, scene.metadata["rubric"])
+                for line in rubric.splitlines():
+                    print(f"  {line}")
+            task = cast(Task, task)
+            if args.epochs is not None:
+                task = _apply_epochs_or_exit(task, args.epochs)
 
-        _announce_components(resolved)
-        guard = _build_and_announce_guardrails(
-            args, embodiment.info.action_space, resolved.embodiment
-        )
-        _announce_live_view(args, resolved)
-
-        operator_input = None
-        operator_session = None
-        if _attended(args):
-            operator_session, operator_input = _build_operator_session(resolved.policy, embodiment)
-        voice_input = _build_voice_input(args, operator_input)
-        if voice_input is not None:
-            _start_voice_input(
-                voice_input,
-                cast(OperatorSession, operator_input),
-                resolved.policy,
+            _announce_components(resolved)
+            guard = _build_and_announce_guardrails(
+                args, embodiment.info.action_space, resolved.embodiment
             )
-        speaker_sink = _build_speaker_sink(args)
-        if speaker_sink is not None:
-            _start_speaker_sink(speaker_sink)
-        _connect_grader_session(grader, operator_session)
+            _announce_live_view(args, resolved)
 
-        # Construct the sink explicitly so we can tell the user where the log went.
-        sink = JsonLogSink(args.log_dir)
-        sinks: list[LogSink] = [sink]
-        if not args.no_live_log:
-            live_sink = LiveLogSink(args.log_dir)
-            sinks.append(live_sink)
-        save_wanted = args.rerun_save if args.rerun_save is not None else defaults.rerun_save
-        if args.rerun_connect is not None:
-            from inspect_robots.logging.rerun_sink import RerunSink
+            operator_input = None
+            operator_session = None
+            if _attended(args):
+                operator_session, operator_input = _build_operator_session(
+                    resolved.policy, embodiment
+                )
+            voice_input = _build_voice_input(args, operator_input)
+            if voice_input is not None:
+                _start_voice_input(
+                    voice_input,
+                    cast(OperatorSession, operator_input),
+                    resolved.policy,
+                )
+            speaker_sink = _build_speaker_sink(args)
+            if speaker_sink is not None:
+                _start_speaker_sink(speaker_sink)
+            _connect_grader_session(grader, operator_session)
 
-            rerun_sink = RerunSink(
-                connect_url=args.rerun_connect,
-                recording_dir=args.log_dir if save_wanted else None,
-            )
-            sinks.append(rerun_sink)
-            suffix = " (+ .rrd)" if save_wanted else ""
-            print(f"{_styled('rerun:', _CYAN)} connect {args.rerun_connect}{suffix}")
-        else:
-            spawn_wanted = args.rerun_port is not None or (
-                args.rerun if args.rerun is not None else defaults.rerun
-            )
-            if spawn_wanted:
+            # Construct the sink explicitly so we can tell the user where the log went.
+            sink = JsonLogSink(args.log_dir)
+            sinks: list[LogSink] = [sink]
+            if not args.no_live_log:
+                live_sink = LiveLogSink(args.log_dir)
+                sinks.append(live_sink)
+            save_wanted = args.rerun_save if args.rerun_save is not None else defaults.rerun_save
+            if args.rerun_connect is not None:
                 from inspect_robots.logging.rerun_sink import RerunSink
 
-                # spawn=True opens the live viewer; the sink itself degrades to a
-                # warn-once no-op when rerun-sdk is not installed.
-                port = args.rerun_port if args.rerun_port is not None else defaults.rerun_port
-                if port is None:
-                    rerun_sink = RerunSink(
-                        spawn=True,
-                        recording_dir=args.log_dir if save_wanted else None,
-                    )
-                else:
-                    rerun_sink = RerunSink(
-                        spawn=True,
-                        spawn_port=port,
-                        recording_dir=args.log_dir if save_wanted else None,
-                    )
+                rerun_sink = RerunSink(
+                    connect_url=args.rerun_connect,
+                    recording_dir=args.log_dir if save_wanted else None,
+                )
                 sinks.append(rerun_sink)
                 suffix = " (+ .rrd)" if save_wanted else ""
-                print(f"{_styled('rerun:', _CYAN)} live viewer{suffix}")
-            elif args.rerun_save is True:
-                from inspect_robots.logging.rerun_sink import RerunSink
+                print(f"{_styled('rerun:', _CYAN)} connect {args.rerun_connect}{suffix}")
+            else:
+                spawn_wanted = args.rerun_port is not None or (
+                    args.rerun if args.rerun is not None else defaults.rerun
+                )
+                if spawn_wanted:
+                    from inspect_robots.logging.rerun_sink import RerunSink
 
-                rerun_sink = RerunSink(recording_dir=args.log_dir)
-                sinks.append(rerun_sink)
-                print(f"{_styled('rerun:', _CYAN)} recording .rrd")
-        # Speaker goes last so its bounded end-of-run drain never delays the
-        # JSON log write or the Rerun flush in the on_eval_end fan-out.
-        if speaker_sink is not None:
-            sinks.append(speaker_sink)
-        try:
+                    # spawn=True opens the live viewer; the sink itself degrades to a
+                    # warn-once no-op when rerun-sdk is not installed.
+                    port = args.rerun_port if args.rerun_port is not None else defaults.rerun_port
+                    if port is None:
+                        rerun_sink = RerunSink(
+                            spawn=True,
+                            recording_dir=args.log_dir if save_wanted else None,
+                        )
+                    else:
+                        rerun_sink = RerunSink(
+                            spawn=True,
+                            spawn_port=port,
+                            recording_dir=args.log_dir if save_wanted else None,
+                        )
+                    sinks.append(rerun_sink)
+                    suffix = " (+ .rrd)" if save_wanted else ""
+                    print(f"{_styled('rerun:', _CYAN)} live viewer{suffix}")
+                elif args.rerun_save is True:
+                    from inspect_robots.logging.rerun_sink import RerunSink
+
+                    rerun_sink = RerunSink(recording_dir=args.log_dir)
+                    sinks.append(rerun_sink)
+                    print(f"{_styled('rerun:', _CYAN)} recording .rrd")
+            # Speaker goes last so its bounded end-of-run drain never delays the
+            # JSON log write or the Rerun flush in the on_eval_end fan-out.
+            if speaker_sink is not None:
+                sinks.append(speaker_sink)
             logs = eval(
                 task,
                 resolved.policy,
@@ -2017,40 +2021,45 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 policy_checkpoint=args.policy_checkpoint,
             )
         except KeyboardInterrupt:
-            if sink.path is not None and sink.path.exists():
+            if sink is not None and sink.path is not None and sink.path.exists():
                 _print_degraded(f"cancelled: partial log written to {sink.path}")
                 print(_styled(f"hint: inspect it with: inspect-robots inspect {sink.path}", _DIM))
             else:
                 _print_degraded("cancelled: no log written")
             return 130
-    finally:
-        # The CLI resolved the embodiment itself, so eval() does not own it
-        # ("close what we open"). Real-hardware embodiments release motor
-        # torque in close(); skipping this leaves a robot energized. The span
-        # starts right after resolution: --epochs/scorer validation between
-        # here and eval() can raise, and that must not leak the embodiment.
-        try:
-            # A failing unlink (read-only remount, full disk) must not skip the
-            # close chain below or replace the run's real exception.
-            # Keep the snapshot only when a canonical write failed (including a
-            # Ctrl-C during that write): then it is the only record of the run.
-            # Otherwise (success, or Ctrl-C before the final write) remove it.
-            # write_failed is sticky across eval_set tasks, so a later task's
-            # half-written snapshot may also be kept; harmless, never lost.
-            if live_sink is not None and live_sink.path is not None and not sink.write_failed:
-                with suppress(OSError):
-                    live_sink.path.unlink(missing_ok=True)
         finally:
+            # The CLI resolved the embodiment itself, so eval() does not own it
+            # ("close what we open"). Real-hardware embodiments release motor
+            # torque in close(); skipping this leaves a robot energized. The span
+            # covers resolution through eval(): pre-eval setup or --epochs/scorer
+            # validation can raise, and that must not leak the embodiment.
             try:
-                _close_speaker_sink(speaker_sink)
+                # A failing unlink (read-only remount, full disk) must not skip the
+                # close chain below or replace the run's real exception.
+                # Keep the snapshot only when a canonical write failed (including a
+                # Ctrl-C during that write): then it is the only record of the run.
+                # Otherwise (success, or Ctrl-C before the final write) remove it.
+                # write_failed is sticky across eval_set tasks, so a later task's
+                # half-written snapshot may also be kept; harmless, never lost.
+                if (
+                    live_sink is not None
+                    and live_sink.path is not None
+                    and not cast(JsonLogSink, sink).write_failed
+                ):
+                    with suppress(OSError):
+                        live_sink.path.unlink(missing_ok=True)
             finally:
                 try:
-                    _close_voice_input(voice_input)
+                    _close_speaker_sink(speaker_sink)
                 finally:
                     try:
-                        embodiment.close()
+                        _close_voice_input(voice_input)
                     finally:
-                        resolved.claim.release()
+                        if resolved is not None:
+                            try:
+                                resolved.embodiment.close()
+                            finally:
+                                resolved.claim.release()
     log = logs[0]
     _print_run_summary(log, str(sink.path), is_adhoc)
     resolved_recording_path = getattr(rerun_sink, "resolved_recording_path", None)
@@ -2681,6 +2690,44 @@ def _serve_open_url(bind_host: str, port: int) -> str:
 def _raise_keyboard_interrupt(_signum: int, _frame: FrameType | None) -> NoReturn:
     """Map a termination signal onto the normal Ctrl-C shutdown path."""
     raise KeyboardInterrupt
+
+
+@contextmanager
+def _termination_signals_as_interrupt() -> Iterator[None]:
+    """Map SIGTERM and SIGHUP onto KeyboardInterrupt on the main thread.
+
+    Once triggered, subsequent termination signals are suppressed until the block
+    exits so cleanup in ``finally`` finishes uninterrupted.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    signals: list[signal.Signals] = [signal.SIGTERM]
+    sighup = getattr(signal, "SIGHUP", None)
+    if sighup is not None:
+        signals.append(sighup)
+
+    triggered = False
+
+    def _handle_termination(_signum: int, _frame: FrameType | None) -> None:
+        nonlocal triggered
+        if triggered:
+            return
+        triggered = True
+        raise KeyboardInterrupt
+
+    previous: list[tuple[signal.Signals, Any]] = []
+    try:
+        for sig in signals:
+            prev = signal.getsignal(sig)
+            signal.signal(sig, _handle_termination)
+            previous.append((sig, prev))
+        yield
+    finally:
+        for sig, prev in previous:
+            restore = signal.SIG_DFL if prev is None else prev
+            signal.signal(sig, restore)
 
 
 def _serve_view_directory(
