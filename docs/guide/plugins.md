@@ -37,7 +37,9 @@ policy = resolve("policy", "my-vla", checkpoint="...")   # constructor kwargs fo
 
 ## Shipping an out-of-tree plugin
 
-Publish entry points from your package's `pyproject.toml`:
+Publish entry points from your package's `pyproject.toml`. For example, a
+ManiSkill embodiment package and an OpenVLA policy package would declare
+(illustrative names; neither package is published):
 
 ```toml
 [project.entry-points."inspect_robots.embodiments"]
@@ -48,9 +50,22 @@ openvla = "inspect_robots_openvla:OpenVLAPolicy"
 ```
 
 Groups: `inspect_robots.tasks`, `inspect_robots.policies`, `inspect_robots.embodiments`,
-`inspect_robots.scorers`, `inspect_robots.sinks`, and `inspect_robots.operator_inputs`. After
-`pip install inspect-robots-maniskill`, it shows up in `inspect-robots list` and resolves by name
-in `eval()` and the CLI.
+`inspect_robots.scorers`, `inspect_robots.sinks`, and `inspect_robots.operator_inputs`. Once
+the package is installed, its components show up in `inspect-robots list` and resolve by
+name in `eval()` and the CLI.
+
+For a published example, the first-party Isaac Sim plugin declares
+`isaacsim = "inspect_robots_isaacsim:isaacsim_embodiment"` in the
+`inspect_robots.embodiments` group of its
+[`pyproject.toml`](../../plugins/inspect-robots-isaacsim/pyproject.toml):
+
+```bash
+pip install inspect-robots-isaacsim
+inspect-robots list embodiments    # includes isaacsim
+```
+
+Listing works on any machine; running an evaluation against it still needs a
+working Isaac Lab environment.
 
 This is how the ecosystem stays decoupled: this repository is the framework;
 specific simulators, VLA weights, and benchmarks live in their own packages.

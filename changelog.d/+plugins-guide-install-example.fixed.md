@@ -1,0 +1,1 @@
+**Docs:** the plugins guide no longer tells readers to `pip install inspect-robots-maniskill`, which is not published. The entry-point snippet is now labeled as illustrative, and the installable example uses the published `inspect-robots-isaacsim` plugin.
