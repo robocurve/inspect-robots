@@ -192,3 +192,25 @@ def test_symbol_check_sees_the_api_links() -> None:
         if SYMBOL.match(match.group(1)) and match.group(2).endswith(".py")
     )
     assert checked >= 60
+
+
+def test_component_kind_listings_match_the_registry() -> None:
+    # A plugin author copies a group name from one of these listings, so a
+    # group missing from them is a registry kind nobody can find.
+    import inspect_robots.cli as cli
+    import inspect_robots.registry as registry
+
+    listings = {
+        "docs/guide/plugins.md": (DOCS / "guide" / "plugins.md").read_text(encoding="utf-8"),
+        "CONTRIBUTING.md": (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"),
+        "inspect_robots.registry": registry.__doc__ or "",
+    }
+    missing = {
+        where: [group for group in registry._GROUPS.values() if f"`{group}`" not in text]
+        for where, text in listings.items()
+    }
+    assert missing == {where: [] for where in listings}
+    # The same for the kinds `inspect-robots list` accepts.
+    assert [
+        plural for plural in cli._KIND_BY_PLURAL if f"``{plural}``" not in (cli.__doc__ or "")
+    ] == []

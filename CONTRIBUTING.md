@@ -112,7 +112,9 @@ openvla = "inspect_robots_openvla:OpenVLAPolicy"
 ```
 
 Groups: `inspect_robots.tasks`, `inspect_robots.policies`, `inspect_robots.embodiments`,
-`inspect_robots.scorers`, `inspect_robots.sinks`. They will then appear in `inspect-robots list`
+`inspect_robots.scorers`, `inspect_robots.graders`, `inspect_robots.sinks`,
+`inspect_robots.operator_inputs`, `inspect_robots.analyzers`, `inspect_robots.guards`,
+`inspect_robots.benchmarks`. They will then appear in `inspect-robots list`
 and resolve by name in `eval()` / the CLI.
 
 ## Submitting changes

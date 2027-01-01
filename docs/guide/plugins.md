@@ -47,9 +47,23 @@ maniskill = "inspect_robots_maniskill:ManiSkillEmbodiment"
 openvla = "inspect_robots_openvla:OpenVLAPolicy"
 ```
 
-Groups: `inspect_robots.tasks`, `inspect_robots.policies`, `inspect_robots.embodiments`,
-`inspect_robots.scorers`, `inspect_robots.sinks`, and `inspect_robots.operator_inputs`. After
-`pip install inspect-robots-maniskill`, it shows up in `inspect-robots list` and resolves by name
+Each kind of component has its own group, and its own decorator in
+`inspect_robots.registry`:
+
+| Entry-point group | Component | Decorator |
+|---|---|---|
+| `inspect_robots.tasks` | task | `@task` |
+| `inspect_robots.policies` | policy | `@policy` |
+| `inspect_robots.embodiments` | embodiment | `@embodiment` |
+| `inspect_robots.scorers` | scorer | `@scorer` |
+| `inspect_robots.graders` | grader | `@grader` |
+| `inspect_robots.sinks` | log sink | `@sink` |
+| `inspect_robots.operator_inputs` | operator input | `@operator_input` |
+| `inspect_robots.analyzers` | analyzer | `@analyzer` |
+| `inspect_robots.guards` | guard | `@guard` |
+| `inspect_robots.benchmarks` | benchmark | `@benchmark` |
+
+After `pip install inspect-robots-maniskill`, it shows up in `inspect-robots list` and resolves by name
 in `eval()` and the CLI.
 
 This is how the ecosystem stays decoupled: this repository is the framework;

@@ -2,8 +2,9 @@
 
 Subcommands:
 
-- ``inspect-robots list [tasks|policies|embodiments|scorers|sinks|operator_inputs]`` — show
-  registered components (builtins + installed plugins).
+- ``inspect-robots list [KIND]`` — show registered components (builtins + installed
+  plugins): every kind, or one of ``tasks``, ``policies``, ``embodiments``, ``scorers``,
+  ``graders``, ``sinks``, ``operator_inputs``, ``analyzers``, ``guards``, ``benchmarks``.
 - ``inspect-robots run --task T --policy P --embodiment E`` — run an eval, resolving
   components from the registry. ``--instruction`` runs an operator-written
   ad-hoc task, while ``--auto-task`` and repeatable ``-A k=v`` generate one
