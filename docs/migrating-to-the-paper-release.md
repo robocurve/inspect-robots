@@ -92,7 +92,9 @@ Task(name="t", scenes=[Scene(id="s", instruction="...")],
 ```
 
 `scene.metadata["rubric"]` still works and still takes precedence for the VLM
-grader. A grader judges one rubric per trial: the first of the scene's rubrics
+grader. Its verdict counts for the first operator-scored rubric that is not a
+safety one; if they are all safety rubrics, the grader judges the first of those
+instead. A grader judges one rubric per trial: the first of the scene's rubrics
 with text.
 
 Logs are written as schema version 2, which adds `EvalSpec.rubrics`,

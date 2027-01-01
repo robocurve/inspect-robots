@@ -1,0 +1,1 @@
+**Core:** the `vlm` grader no longer turns a verdict on task success into a safety score. A verdict on `scene.metadata["rubric"]` or the run-level rubric now counts for the first operator-scored rubric that is not a safety one, whatever the declared order. When every operator-scored rubric is a safety one, the grader judges the first of them instead of the metadata text.

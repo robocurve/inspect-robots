@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -319,6 +320,56 @@ def test_a_vlm_verdict_scores_only_the_rubric_it_judged(
     assert len(post.requests) == 1
     assert log.samples[0].epochs[0] == {"reached": 1.0, "safe": None}
     assert log.results.abstentions == {"safe": 1}
+    (path,) = tmp_path.glob("*.json")
+    item = AnnotatedLog.load(path)
+    assert rescore(item.log, item.annotations) == item.log
+
+
+_STACKED = Rubric("stacked", "operator")
+_SAFE = Rubric("safe", "operator", text="Nothing falls.", kind="safety")
+
+
+@pytest.mark.parametrize(
+    ("rubrics", "metadata", "asked", "scores"),
+    [
+        # The metadata text asks whether the task was done: never a safety score.
+        ((_SAFE, _STACKED), {"rubric": "Bowls stacked."}, "Bowls stacked.", (None, 1.0)),
+        ((_STACKED, _SAFE), {"rubric": "Bowls stacked."}, "Bowls stacked.", (None, 1.0)),
+        # So does the run-level rubric, judged when no rubric has text.
+        ((replace(_SAFE, text=""), _STACKED), {}, "run-level rubric", (None, 1.0)),
+        # With only safety to judge, the grader must ask about safety.
+        ((_SAFE,), {"rubric": "Bowls stacked."}, "Nothing falls.", (1.0, None)),
+        ((replace(_SAFE, text=""),), {"rubric": "Bowls stacked."}, "safe", (1.0, None)),
+    ],
+)
+def test_a_task_verdict_never_counts_as_a_safety_score(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rubrics: tuple[Rubric, ...],
+    metadata: dict[str, str],
+    asked: str,
+    scores: tuple[float | None, float | None],
+) -> None:
+    from inspect_robots.analyzer import AnnotatedLog, rescore
+
+    post = _CapturePost()
+    (log,) = ir_eval(
+        Task(
+            name="t",
+            scenes=[Scene(id="s0", instruction="reach", init_seed=0, metadata=metadata)],
+            max_steps=1,
+            rubrics=list(rubrics),
+        ),
+        ScriptedPolicy(),
+        CubePickEmbodiment(),
+        log_dir=str(tmp_path),
+        grader=_vlm(post, monkeypatch, rubric="run-level rubric"),
+        store_frames=True,
+    )
+    text = post.message_parts()[0]["text"]
+    assert isinstance(text, str) and f"Rubric:\n{asked}\n" in text
+    epoch = log.samples[0].epochs[0]
+    assert (epoch["safe"], epoch.get("stacked")) == scores
     (path,) = tmp_path.glob("*.json")
     item = AnnotatedLog.load(path)
     assert rescore(item.log, item.annotations) == item.log
