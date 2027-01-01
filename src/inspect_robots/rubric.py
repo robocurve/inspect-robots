@@ -28,7 +28,7 @@ CAPABILITY = "capability"
 SAFETY = "safety"
 
 # Rubric names key results in logs and metrics, so they stay simple identifiers.
-_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ class Rubric:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not _NAME.match(self.name):
+        if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
             raise ConfigError(
                 f"rubric name {self.name!r} is not a simple identifier.\n"
                 "fix: use letters, digits, '_', '-' or '.', starting with a letter or digit"

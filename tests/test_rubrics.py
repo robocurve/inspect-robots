@@ -42,10 +42,15 @@ def _scene(scene_id: str = "s0", **kwargs: Any) -> Scene:
 # -- the type ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["", "has space", "-leading", "a/b", 3])
+@pytest.mark.parametrize("name", ["", "has space", "-leading", "a/b", "ok\n", "\n", 3])
 def test_rubric_names_are_simple_identifiers(name: object) -> None:
     with pytest.raises(ConfigError, match="not a simple identifier"):
         Rubric(name=name, scorer="success_at_end")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["ok", "a", "0", "Safe_1-x.y"])
+def test_rubric_names_accept_letters_digits_and_separators(name: str) -> None:
+    assert Rubric(name=name, scorer="success_at_end").name == name
 
 
 @pytest.mark.parametrize(
