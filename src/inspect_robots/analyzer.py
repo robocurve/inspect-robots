@@ -18,6 +18,7 @@ recomputed, so a log with no edits re-scores to exactly its stored results.
 
 from __future__ import annotations
 
+import json
 import warnings
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -261,14 +262,16 @@ class _BenchmarksAnalyzer:
     name = "benchmarks"
 
     def analyze(self, logs: Sequence[AnnotatedLog]) -> Analysis:
-        groups: dict[str, dict[str, Any]] = {}
+        groups_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
         for item in logs:
             benchmark = item.log.eval.benchmark
             if not benchmark:
                 continue
-            key = f"{benchmark.get('name')} v{benchmark.get('version')}"
+            identity = (str(benchmark.get("name")), str(benchmark.get("version")))
             rescored = rescore(item.log, item.annotations)
-            groups.setdefault(key, {"benchmark": dict(benchmark), "tasks": []})["tasks"].append(
+            groups_by_identity.setdefault(identity, {"benchmark": dict(benchmark), "tasks": []})[
+                "tasks"
+            ].append(
                 {
                     "task": item.log.eval.task,
                     "status": item.log.status,
@@ -276,17 +279,27 @@ class _BenchmarksAnalyzer:
                     "log": str(item.path),
                 }
             )
-        if not groups:
+        if not groups_by_identity:
             return Analysis(name=self.name, text="no benchmark runs among these logs\n")
+        labels = {identity: f"{identity[0]} v{identity[1]}" for identity in groups_by_identity}
+        label_counts = Counter(labels.values())
+        encoded_identities = {json.dumps(list(identity)) for identity in groups_by_identity}
+        groups = {
+            identity: label
+            if label_counts[label] == 1 and label not in encoded_identities
+            else json.dumps(list(identity))
+            for identity, label in labels.items()
+        }
         lines: list[str] = []
-        for key, group in groups.items():
+        data = {groups[identity]: group for identity, group in groups_by_identity.items()}
+        for key, group in data.items():
             lines.append(f"{key}: {len(group['tasks'])} task(s)")
             for task in group["tasks"]:
                 metrics = ", ".join(
                     f"{name} {_format_metric(value)}" for name, value in task["metrics"].items()
                 )
                 lines.append(f"  {task['task']} [{task['status']}] {metrics}".rstrip())
-        return Analysis(name=self.name, text="\n".join(lines) + "\n", data=groups)
+        return Analysis(name=self.name, text="\n".join(lines) + "\n", data=data)
 
 
 class _DigestAnalyzer:
