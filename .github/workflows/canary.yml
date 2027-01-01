@@ -26,10 +26,29 @@ jobs:
         uses: astral-sh/setup-uv@v5
       - name: Create venv
         run: uv venv --python 3.12
-      - name: Install latest allowed deps (unlocked)
-        run: uv pip install -e ".[dev]"
-      - name: Pytest
-        run: uv run --no-sync pytest -q
+      - name: Install latest allowed deps (unlocked, including rerun and plugins)
+        run: |
+          plugin_args=()
+          for dir in plugins/*; do
+            if [ -f "$dir/pyproject.toml" ]; then
+              plugin_args+=(-e "$dir")
+            fi
+          done
+          uv pip install -e ".[dev,rerun]" "${plugin_args[@]}"
+      - name: Verify rerun-sdk is installed and run core tests
+        run: |
+          uv run --no-sync python -c "import rerun; print('rerun-sdk:', rerun.__version__)"
+          uv run --no-sync pytest -q
+          uv run --no-sync pytest tests/test_rerun_sink.py -v
+      - name: Run plugin tests
+        run: |
+          for dir in plugins/*; do
+            if [ -d "$dir/tests" ]; then
+              echo "::group::Plugin tests: $dir"
+              uv run --no-sync python -m pytest "$dir/tests" -q --no-cov
+              echo "::endgroup::"
+            fi
+          done
       - name: Open an issue on failure (unless one is already open)
         if: ${{ failure() }}
         env:
