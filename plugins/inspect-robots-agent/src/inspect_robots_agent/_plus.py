@@ -320,9 +320,9 @@ class PlusTools:
             arm, solved, arguments.get("gripper"), arguments.get("seconds"), observation
         )
         if result.chunk is not None:
-            took = self._took(result)
+            motion = _playout(observation, result.chunk, f"moved over {self._took(result):.1f}s")
             self._report = lambda obs: (
-                f"{arm.name} arm moved over {took:.1f}s; now {self._pose(arm, obs)} "
+                f"{arm.name} arm {motion(obs)}; now {self._pose(arm, obs)} "
                 f"({self._offset_mm(arm, obs, position):.0f} mm from the target)"
             )
         return result
@@ -354,9 +354,9 @@ class PlusTools:
             arm, target, arguments.get("gripper"), arguments.get("seconds"), observation
         )
         if result.chunk is not None:
-            took = self._took(result)
+            motion = _playout(observation, result.chunk, f"moved over {self._took(result):.1f}s")
             self._report = lambda obs: (
-                f"{arm.name} arm moved over {took:.1f}s; now joints "
+                f"{arm.name} arm {motion(obs)}; now joints "
                 f"{_q(self._readback(obs)[arm.joints])}; {self._pose(arm, obs)}"
             )
         return result
@@ -379,10 +379,16 @@ class PlusTools:
         if result.chunk is not None:
             target = float(result.chunk.actions[-1].data[index])
             took = self._took(result)
-            self._report = lambda obs: (
-                f"{arm.name} gripper commanded {target:.2f}; reads "
-                f"{self._readback(obs)[index]:.3f} after {took:.1f}s"
-            )
+            progress = _playout(observation, result.chunk, complete="", partial="after")
+
+            def report(obs: Observation) -> str:
+                opening = self._readback(obs)[index]
+                partial = progress(obs)
+                label = "target" if partial else "commanded"
+                timing = partial or f"after {took:.1f}s"
+                return f"{arm.name} gripper {label} {target:.2f}; reads {opening:.3f} {timing}"
+
+            self._report = report
         return result
 
     def _park(self, arguments: dict[str, Any], observation: Observation) -> ToolResult:
@@ -394,10 +400,12 @@ class PlusTools:
         gripper = None if arm.gripper is None else float(self._start[arm.gripper])
         result = self._joint_move(arm, self._start[arm.joints], gripper, PARK_SECONDS, observation)
         if result.chunk is not None:
-            took = self._took(result)
-            self._report = lambda obs: (
-                f"{arm.name} arm parked over {took:.1f}s at its start pose; {self._pose(arm, obs)}"
+            motion = _playout(
+                observation,
+                result.chunk,
+                f"parked over {self._took(result):.1f}s at its start pose",
             )
+            self._report = lambda obs: f"{arm.name} arm {motion(obs)}; {self._pose(arm, obs)}"
         return result
 
     def _state(self, arguments: dict[str, Any], observation: Observation) -> ToolResult:
@@ -440,7 +448,7 @@ class PlusTools:
             return result
         assert result.sleep is not None
         took = result.sleep
-        self._report = lambda obs: f"waited {took:.1f}s"
+        self._report = _playout(observation, result.chunk, f"waited {took:.1f}s", "waited")
         return ToolResult(chunk=result.chunk, note=f"waiting {took:g} s", sleep=took)
 
     def _sequence(self, arguments: dict[str, Any], observation: Observation) -> ToolResult:
@@ -741,8 +749,8 @@ class PlusTools:
     def _sequence_schema(self) -> dict[str, Any]:
         return self._function(
             "sequence",
-            "Run several steps in one call, in order, exactly as the same calls made one "
-            "after another would run: each move plays out before the next step starts, "
+            "Run several steps in one call, in order, just like separate calls. A replan "
+            "can shorten a move or wait before the next step starts. "
             "`state` and `look` report what is true at their place, and a failing step "
             "skips the rest. Use it for a whole routine (approach, descend, grip, lift, "
             "look) instead of one step per turn. Returns one result listing each step's. "
@@ -765,6 +773,25 @@ class PlusTools:
             },
             ["steps"],
         )
+
+
+def _playout(
+    observation: Observation, chunk: ActionChunk, complete: str, partial: str = "played"
+) -> Callable[[Observation], str]:
+    """Use the planned duration only when the whole chunk, including settling, played."""
+    issued = observation.extra.get("env_step")
+    steps = len(chunk)
+
+    def report(after: Observation) -> str:
+        arrived = after.extra.get("env_step")
+        if type(issued) is int and type(arrived) is int and arrived >= issued:
+            played = arrived - issued
+            if played >= steps:
+                return complete
+            return f"{partial} {played} of {steps} steps"
+        return f"{partial} an unknown number of steps"
+
+    return report
 
 
 def _down_like(rotation: Vec) -> Vec:
