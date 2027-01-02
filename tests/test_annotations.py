@@ -512,6 +512,46 @@ def test_a_malformed_annotations_line_names_the_file_and_line(tmp_path: Path) ->
         read_annotations(path)
 
 
+@pytest.mark.parametrize(
+    ("value", "ensure_ascii"),
+    [
+        ("reached goal\u2028gripper stable", False),
+        ("reached goal\u2029gripper stable", False),
+        ("reached goal\x85gripper stable", False),
+        ("reached goal\u2028gripper stable", True),
+        ("café reached goal", False),
+    ],
+)
+def test_read_annotations_preserves_unicode_separators_inside_json_strings(
+    tmp_path: Path, value: str, ensure_ascii: bool
+) -> None:
+    path, log = _judged_log(tmp_path)
+    note = Annotation(record_id="trial", kind=NOTE, value=value, author="r", source="editor")
+    line = json.dumps(note.to_dict(), ensure_ascii=ensure_ascii) + "\n"
+    annotations_path(path).write_bytes(line.encode("utf-8"))
+
+    assert read_annotations(path, log)[-1] == note
+    assert AnnotatedLog.load(path).annotations[-1] == note
+
+
+def test_read_annotations_handles_crlf_and_counts_lines_without_unicode_splits(
+    tmp_path: Path,
+) -> None:
+    path, log = _judged_log(tmp_path)
+    note = Annotation(
+        record_id="trial",
+        kind=NOTE,
+        value="a\u2028b\u2029c",
+        author="r",
+        source="editor",
+    )
+    payload = json.dumps(note.to_dict(), ensure_ascii=False) + "\r\n\r\nnot-json\r\n"
+    annotations_path(path).write_bytes(payload.encode("utf-8"))
+
+    with pytest.raises(ValueError, match=r"annotations\.jsonl:3: not a valid annotation"):
+        read_annotations(path, log)
+
+
 # -- analyzers ---------------------------------------------------------------
 
 

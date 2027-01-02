@@ -221,13 +221,16 @@ def read_annotations(log_path: str | Path, log: EvalLog | None = None) -> tuple[
     annotations = list(lift_annotations(loaded))
     path = annotations_path(log_path)
     if path.exists():
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                annotations.append(Annotation.from_dict(json.loads(line)))
-            except (ValueError, TypeError) as exc:
-                raise ValueError(f"{path}:{number}: not a valid annotation: {exc}") from exc
+        # Iterate over universal newlines rather than str.splitlines(), which
+        # splits valid JSONL strings containing U+2028, U+2029, or U+0085.
+        with path.open(encoding="utf-8", newline=None) as fh:
+            for number, line in enumerate(fh, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    annotations.append(Annotation.from_dict(json.loads(line)))
+                except (ValueError, TypeError) as exc:
+                    raise ValueError(f"{path}:{number}: not a valid annotation: {exc}") from exc
     return tuple(annotations)
 
 
